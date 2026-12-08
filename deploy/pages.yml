@@ -1,0 +1,50 @@
+# Builds the reduced web version (no Apple Pencil, no filesystem: projects
+# live in the browser's IndexedDB) and publishes it to GitHub Pages.
+#
+# To enable: copy this file to .github/workflows/pages.yml and commit it
+# (it lives here because the session that wrote it could not push workflow
+# files), then Settings → Pages → Build and deployment → Source:
+# "GitHub Actions". The web entry point is index.html built with
+# `npm run build:web` into dist-web/ (relative asset paths, so it works
+# from https://<user>.github.io/<repo>/).
+name: Deploy web version to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist-web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

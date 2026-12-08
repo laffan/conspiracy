@@ -1,0 +1,27 @@
+// iPad Apple Pencil bridge, as in Hush's pencil-bridge.js: in the iOS app
+// strokes start only from the Pencil (fingers pan, pinch and select), and
+// the Pencil's hardware double-tap toggles the eraser. The double-tap
+// comes from the native `pencil` plugin (UIPencilInteraction), the only
+// iOS API that reports it.
+
+import { IS_TAURI, isIOS } from "./env";
+import type { Board } from "../canvas/board";
+
+export function initPencilBridge(board: Board): void {
+  if (__TARGET__ !== "app" || !IS_TAURI || !isIOS()) return;
+  board.setPencilOnly(true);
+  import("@tauri-apps/api/core")
+    .then(async ({ addPluginListener, invoke }) => {
+      try { await invoke("plugin:pencil|set_chrome_hidden", { hidden: true }); } catch { /* older shell */ }
+      await addPluginListener("pencil", "double-tap", () => {
+        const st = board.state;
+        if (st.tool !== "pen") {
+          st.setDrawingSubTool("erase");
+          st.setTool("pen");
+          return;
+        }
+        st.setDrawingSubTool(st.drawingSubTool === "erase" ? "draw" : "erase");
+      });
+    })
+    .catch((err) => console.warn("[pencil] double-tap listener unavailable:", err));
+}

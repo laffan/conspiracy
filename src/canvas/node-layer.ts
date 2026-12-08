@@ -1,0 +1,140 @@
+// Keeps one DOM element per box shape in step with `state.shapes`, and
+// measures them: sizes feed bounds / edges / layout / the minimap, and the
+// vertical offset of each link's dot is where edges from that link leave.
+
+import type { BoardState } from "./state";
+import type { BoxShape } from "./types";
+import { isBox } from "./types";
+import { createShapeElement, updateShapeElement } from "./node-view";
+import { emitMeasuredSizesChanged, forgetMeasuredSize, setMeasuredSize } from "./utils";
+
+/** nodeId → offsets (from the node's top) of its link dots and title row. */
+const anchors = new Map<string, { title: number; links: Map<string, number> }>();
+
+export function linkAnchorY(nodeId: string, linkId: string): number | undefined {
+  return anchors.get(nodeId)?.links.get(linkId);
+}
+export function titleAnchorY(nodeId: string): number | undefined {
+  return anchors.get(nodeId)?.title;
+}
+
+export interface EditingRef { id: string; field: string }
+
+export class NodeLayer {
+  readonly root: HTMLDivElement;
+  private els = new Map<string, { el: HTMLElement; shape: BoxShape }>();
+  private observer: ResizeObserver;
+  private measureQueued = false;
+  private toMeasure = new Set<string>();
+  editing: EditingRef | null = null;
+
+  constructor(parent: HTMLElement, private state: BoardState) {
+    this.root = document.createElement("div");
+    this.root.className = "cn-shapes";
+    parent.append(this.root);
+    this.observer = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const id = (e.target as HTMLElement).dataset.id;
+        if (id) this.toMeasure.add(id);
+      }
+      this.queueMeasure();
+    });
+  }
+
+  element(id: string): HTMLElement | undefined {
+    return this.els.get(id)?.el;
+  }
+
+  /** Reconcile DOM with state. Cheap when nothing changed: shapes are
+   *  immutable, so an untouched shape is the same object as last time. */
+  sync(force = false): void {
+    const st = this.state;
+    const linked = new Set<string>();
+    for (const e of st.edges) if (e.fromLink) linked.add(e.fromLink);
+    const seen = new Set<string>();
+    let order = 0;
+    for (const s of st.shapes) {
+      if (!isBox(s)) continue;
+      seen.add(s.id);
+      let rec = this.els.get(s.id);
+      if (!rec) {
+        const el = createShapeElement(s);
+        rec = { el, shape: s };
+        this.els.set(s.id, rec);
+        this.observer.observe(el);
+        force = true;
+        this.toMeasure.add(s.id);
+      }
+      const editingField = this.editing?.id === s.id ? this.editing.field : null;
+      updateShapeElement(rec.el, s, {
+        selected: st.selectedIds.has(s.id),
+        busy: st.busyNodes.get(s.id) ?? null,
+        busyLinks: st.busyLinks,
+        editing: editingField,
+        linkedLinks: linked,
+      });
+      if (rec.shape !== s) this.toMeasure.add(s.id);
+      rec.shape = s;
+      if (this.root.children[order] !== rec.el) this.root.insertBefore(rec.el, this.root.children[order] ?? null);
+      order++;
+    }
+    for (const [id, rec] of this.els) {
+      if (seen.has(id)) continue;
+      if (this.editing?.id === id) this.editing = null;
+      this.observer.unobserve(rec.el);
+      rec.el.remove();
+      this.els.delete(id);
+      forgetMeasuredSize(id);
+      anchors.delete(id);
+    }
+    if (force || this.toMeasure.size) this.queueMeasure();
+  }
+
+  private queueMeasure(): void {
+    if (this.measureQueued) return;
+    this.measureQueued = true;
+    requestAnimationFrame(() => {
+      this.measureQueued = false;
+      this.measureNow();
+    });
+  }
+
+  /** Measure pending shapes synchronously (layout code calls this before
+   *  it reads sizes of elements it has just created). */
+  measureNow(ids?: Iterable<string>): void {
+    const list = ids ? new Set(ids) : this.toMeasure;
+    let changed = false;
+    for (const id of list) {
+      const rec = this.els.get(id);
+      if (!rec) continue;
+      const el = rec.el;
+      if (setMeasuredSize(id, el.offsetWidth, el.offsetHeight)) changed = true;
+      if (rec.shape.type === "node") {
+        const links = new Map<string, number>();
+        for (const dot of Array.from(el.querySelectorAll<HTMLElement>(".cn-dot"))) {
+          const row = dot.parentElement as HTMLElement;
+          links.set(dot.dataset.link!, row.offsetTop + row.offsetHeight / 2);
+        }
+        const title = el.querySelector<HTMLElement>(".cn-title");
+        const t = title ? title.offsetTop + Math.min(title.offsetHeight, 22) / 2 : 16;
+        const prev = anchors.get(id);
+        if (!prev || prev.title !== t || !sameMap(prev.links, links)) changed = true;
+        anchors.set(id, { title: t, links });
+      }
+    }
+    if (!ids) this.toMeasure.clear();
+    if (changed) emitMeasuredSizesChanged();
+  }
+
+  destroy(): void {
+    this.observer.disconnect();
+    this.root.remove();
+    this.els.clear();
+  }
+}
+
+function sameMap(a: Map<string, number>, b: Map<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (Math.abs((b.get(k) ?? -1e9) - v) > 0.5) return false;
+  return true;
+}

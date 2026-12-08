@@ -1,0 +1,37 @@
+{
+  "name": "conspiracy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Visual, AI-assisted maps of conceptual lineages.",
+  "scripts": {
+    "dev": "vite",
+    "dev:web": "vite --mode web",
+    "build": "tsc --noEmit && vite build",
+    "build:web": "tsc --noEmit && vite build --mode web",
+    "preview:web": "vite preview --mode web",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "build:macos": "tauri build",
+    "ios:init": "tauri ios init",
+    "ios:dev": "tauri ios dev",
+    "build:ios": "tauri ios build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@fontsource/eb-garamond": "^5.3.1",
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/lora": "^5.3.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "@tauri-apps/plugin-http": "^2.10.0",
+    "openai": "^7.71.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

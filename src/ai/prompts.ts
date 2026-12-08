@@ -1,0 +1,125 @@
+// Prompts. The system prompt is shared; each task adds its own request,
+// with the part of the graph the model needs to see written out as plain
+// text (titles, kinds, years, ids, and the labelled connections).
+
+import type { BoardState } from "../canvas/state";
+import type { LineageNode } from "../canvas/types";
+
+export const SYSTEM = `You help a researcher map conceptual lineages: how ideas, people, works, theories, movements, events and institutions connect, and where a concept comes from. Your answers are drawn as a minimalist flowchart: each node has a short title, one very brief summary sentence, and a few "links" — short labels naming directions the researcher could follow next. Connections carry a one- or two-word label.
+
+Guidelines:
+- Be accurate. Use only people, works and ideas you are confident exist, with correct names, titles and dates. Prefer well-documented, citable connections. When a connection is interpretive rather than documented, label it accordingly ("parallels", "echoes") instead of asserting influence.
+- Titles: the name as it is usually written (a person's full name; a work's title, with its author in the summary if not obvious).
+- Summaries: one sentence, at most about 22 words, saying what the node is and why it matters to this lineage. No filler like "This is…".
+- Years: the year of the work or event, a person's active period or birth–death years, or an empty string when unknown or not meaningful. Never guess a precise year.
+- Connection labels: one or two lowercase words that read naturally as "<source> <label> <target>" — e.g. "draws on", "critiques", "extends", "coined by", "builds on", "responds to", "parallels", "applied in". Vary them; be specific.
+- Links: 2–4 short labels (2–5 words) for promising directions from that node that are not already in the graph, such as a related thinker, an earlier source, a debate, a later application.
+- Choose depth and breadth to fit the subject: a lineage can be a long single chain, a wide fan, or anything in between. Avoid trivial or redundant nodes.`;
+
+const KIND_WORD: Record<string, string> = {
+  concept: "concept", person: "person", work: "work", theory: "theory",
+  movement: "movement", event: "event", institution: "institution", other: "",
+};
+
+function describe(n: LineageNode): string {
+  const meta = [KIND_WORD[n.kind ?? ""], n.year].filter(Boolean).join(", ");
+  return `${n.title || "(untitled)"}${meta ? ` (${meta})` : ""}`;
+}
+
+export function graphPrompt(subject: string, maxNodes: number, maxDepth: number, instruction?: string): string {
+  return `Build the lineage of: ${subject}
+
+Interpret the subject as written — a name, a phrase, or a description such as "memory scholar José van Dijck" each points somewhere slightly different; follow that emphasis.
+
+The first node is the subject itself. From it, expand outward across the most likely and most illuminating threads: what the subject owes itself to (sources, influences, the theories it appropriates or answers), and, where relevant, what it gave rise to. Go up to ${maxDepth} levels out from the subject and use at most ${maxNodes} nodes in total, in whatever configuration suits the subject — for example a few levels with several nodes each, or a long chain of single nodes. Fewer, well-chosen nodes are better than padding.
+
+Every node other than the first must be reachable from the first by following connections from "from" to "to".${instruction ? `\n\nAdditional instructions from the researcher: ${instruction}` : ""}`;
+}
+
+/** Root-to-node chain (via first parents) for context. */
+export function ancestry(st: BoardState, id: string): LineageNode[] {
+  const chain: LineageNode[] = [];
+  const seen = new Set<string>();
+  let cur: string | undefined = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const n = st.getNode(cur);
+    if (!n) break;
+    chain.unshift(n);
+    cur = st.incoming(cur).find((e) => st.getNode(e.from))?.from;
+  }
+  return chain;
+}
+
+/** The whole graph as text, capped for very large boards. */
+export function graphContext(st: BoardState, limit = 160): string {
+  const nodes = st.nodes().slice(0, limit);
+  const ids = new Set(nodes.map((n) => n.id));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const lines = nodes.map((n) => `- [${n.id}] ${describe(n)}`);
+  const edges = st.edges
+    .filter((e) => ids.has(e.from) && ids.has(e.to))
+    .slice(0, limit * 2)
+    .map((e) => `- ${byId.get(e.from)!.title || e.from} —${e.label || "?"}→ ${byId.get(e.to)!.title || e.to}`);
+  return `Nodes already in the graph (id in brackets):\n${lines.join("\n") || "(none)"}\n\nConnections already in the graph:\n${edges.join("\n") || "(none)"}`;
+}
+
+export function expansionPrompt(opts: {
+  st: BoardState;
+  node: LineageNode;
+  subject: string;
+  link?: string;
+  count: number;
+  instruction?: string;
+}): string {
+  const { st, node, link, count, instruction } = opts;
+  const chain = ancestry(st, node.id).map(describe).join(" → ");
+  const focus = link
+    ? `Follow the direction "${link}" from the node "${node.title}".`
+    : `Find further connections from the node "${node.title}".`;
+  return `${opts.subject ? `The graph started from: ${opts.subject}\n` : ""}Path to the node: ${chain}
+
+The node: [${node.id}] ${describe(node)}
+${node.summary ? `Summary: ${node.summary}\n` : ""}
+${focus} Give exactly ${count} connections leading from this node.
+
+A connection may point to a node that is already in the graph (set existingId to its id) when that is the right destination; otherwise describe a new node. Don't create a new node that duplicates one already present, and don't repeat connections that already exist.${instruction ? `\n\nAdditional instructions from the researcher: ${instruction}` : ""}
+
+${graphContext(st)}`;
+}
+
+export function fillPrompt(st: BoardState, node: LineageNode, subject: string): string {
+  const incoming = st.incoming(node.id).map((e) => ({ e, other: st.get(e.from) }));
+  const outgoing = st.outgoing(node.id).map((e) => ({ e, other: st.get(e.to) }));
+  const title = (s: unknown) => (s && typeof s === "object" && "title" in s ? (s as LineageNode).title : "") || "(untitled)";
+  const unlabelled = [
+    ...incoming.filter((x) => !x.e.label).map((x) => `- [${x.e.id}] ${title(x.other)} → ${node.title}`),
+    ...outgoing.filter((x) => !x.e.label).map((x) => `- [${x.e.id}] ${node.title} → ${title(x.other)}`),
+  ];
+  const neighbours = [
+    ...incoming.filter((x) => x.e.label).map((x) => `- ${title(x.other)} —${x.e.label}→ (this node)`),
+    ...outgoing.filter((x) => x.e.label).map((x) => `- (this node) —${x.e.label}→ ${title(x.other)}`),
+  ];
+  return `${subject ? `The graph started from: ${subject}\n` : ""}Fill in a node the researcher has titled: "${node.title}"
+${node.summary ? `Their summary so far: ${node.summary}\n` : ""}${node.links.length ? `Links they listed: ${node.links.map((l) => l.label).join("; ")}\n` : ""}
+Its labelled connections:
+${neighbours.join("\n") || "(none)"}
+
+Unlabelled connections to label (give each a one- or two-word label):
+${unlabelled.join("\n") || "(none)"}
+
+Write the node's summary, kind, year and links in the context of this graph.
+
+${graphContext(st, 80)}`;
+}
+
+export function labelPrompt(st: BoardState, fromId: string, toId: string): string {
+  const a = st.get(fromId), b = st.get(toId);
+  const text = (s: typeof a) => {
+    if (!s) return "(missing)";
+    if (s.type === "node") return `${describe(s)}${s.summary ? ` — ${s.summary}` : ""}`;
+    if (s.type === "note") return `a note: "${s.text.slice(0, 200)}"`;
+    return s.type;
+  };
+  return `Label the connection from:\n  ${text(a)}\nto:\n  ${text(b)}\n\nGive one or two lowercase words that read naturally as "<source> <label> <target>".`;
+}

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-set-chrome-hidden"
+description = "Enables the set_chrome_hidden command without any pre-configured scope."
+commands.allow = ["set_chrome_hidden"]
+
+[[permission]]
+identifier = "deny-set-chrome-hidden"
+description = "Denies the set_chrome_hidden command without any pre-configured scope."
+commands.deny = ["set_chrome_hidden"]

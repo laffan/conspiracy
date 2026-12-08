@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    Merged into the generated iOS Info.plist by the Tauri CLI.
+    Status bar visibility is decided per view controller
+    (prefersStatusBarHidden), which is how tauri-plugin-pencil's
+    ChromeControl hides it (same as Hush).
+  -->
+  <key>UIViewControllerBasedStatusBarAppearance</key>
+  <true/>
+</dict>
+</plist>

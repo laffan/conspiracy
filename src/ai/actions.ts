@@ -1,0 +1,390 @@
+// What the AI does to the board:
+//
+//   buildInitialGraph  prompt → a lineage of up to N nodes / D levels,
+//                      laid out left to right from the subject
+//   expandLink         a node's link → `expandCount` new connections
+//                      leaving from that link's dot
+//   expandNode         the same from the node as a whole
+//   fillNode           a titled node → summary, kind, year, links, and
+//                      labels for its unlabelled connections
+//   labelConnection    a hand-drawn connection → a one- or two-word label
+//
+// Every request shows a busy state on the nodes / links it concerns, can
+// run alongside others, and is cancellable. Results are written into the
+// board as one undoable step; anything the user typed meanwhile wins.
+
+import type { Board } from "../canvas/board";
+import type { Edge, LineageNode, NodeLink, Point } from "../canvas/types";
+import { DEFAULT_NODE_WIDTH } from "../canvas/types";
+import { boxSize, generateId, getShapeBounds, unionBounds } from "../canvas/utils";
+import { placeColumn } from "../canvas/layout";
+import { settings } from "../settings/settings";
+import { completeJSON, hasKey, providerLabel, toAIError } from "./providers";
+import {
+  EXPANSION_SCHEMA, FILL_SCHEMA, GRAPH_SCHEMA, LABEL_SCHEMA,
+  cleanLabel, sanitizeExpansion, sanitizeFill, sanitizeGraph, type ConnectionDraft, type NodeDraft,
+} from "./schema";
+import { SYSTEM, expansionPrompt, fillPrompt, graphPrompt, labelPrompt } from "./prompts";
+import { askText } from "../ui/popover";
+
+export interface ToastAction { label: string; run: () => void }
+
+export interface AIHost {
+  toast(message: string, action?: ToastAction): void;
+  openSettings(tab?: "appearance" | "ai"): void;
+  /** The current project's base prompt. */
+  subject(): string;
+  setSubject(subject: string): void;
+  onBusyChange(busy: boolean): void;
+}
+
+const MAX_TOKENS = { graph: 32000, expand: 16000, fill: 8000, label: 4000 };
+
+export class AIController {
+  private jobs = new Map<number, AbortController>();
+  private seq = 0;
+
+  constructor(private board: Board, private host: AIHost) {}
+
+  get busy(): boolean {
+    return this.jobs.size > 0;
+  }
+
+  cancelAll(): void {
+    for (const c of this.jobs.values()) c.abort();
+  }
+
+  private ready(explicit = true): boolean {
+    const ai = settings.value.ai;
+    if (hasKey(ai)) return true;
+    if (explicit) {
+      this.host.toast(`Add your ${providerLabel(ai.provider)} API key to use the AI.`, {
+        label: "Open settings", run: () => this.host.openSettings("ai"),
+      });
+    }
+    return false;
+  }
+
+  private async run<T>(fn: (signal: AbortSignal) => Promise<T>, quiet = false): Promise<T | null> {
+    const id = ++this.seq;
+    const ac = new AbortController();
+    this.jobs.set(id, ac);
+    this.host.onBusyChange(true);
+    try {
+      return await fn(ac.signal);
+    } catch (e) {
+      const err = toAIError(e);
+      console.warn("AI request failed:", e);
+      if (err.kind !== "aborted" && !quiet) {
+        this.host.toast(err.message, err.kind === "auth"
+          ? { label: "Open settings", run: () => this.host.openSettings("ai") }
+          : undefined);
+      }
+      return null;
+    } finally {
+      this.jobs.delete(id);
+      this.host.onBusyChange(this.busy);
+    }
+  }
+
+  /** Show elapsed seconds on a node while a request runs. */
+  private ticker(nodeId: string, label: string): () => void {
+    const st = this.board.state;
+    const t0 = performance.now();
+    st.setNodeBusy(nodeId, `${label}…`);
+    const timer = window.setInterval(() => {
+      if (!st.getNode(nodeId)) return;
+      st.setNodeBusy(nodeId, `${label}… ${Math.round((performance.now() - t0) / 1000)}s`);
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      st.setNodeBusy(nodeId, null);
+    };
+  }
+
+  // ---------- initial graph ----------
+
+  async buildInitialGraph(subject: string, instruction?: string): Promise<void> {
+    subject = subject.trim();
+    if (!subject || !this.ready()) return;
+    const b = this.board;
+    const st = b.state;
+    const ai = { ...settings.value.ai };
+    this.host.setSubject(subject);
+
+    // The subject appears at once as the root, busy, where the graph will
+    // grow from: below anything already on the board, or on the left of
+    // the view of an empty one.
+    const existing = b.contentBounds();
+    const view = b.viewportWorld();
+    const at: Point = existing
+      ? { x: existing.minX, y: existing.maxY + 180 }
+      : { x: view.minX + (view.maxX - view.minX) * 0.08, y: (view.minY + view.maxY) / 2 - 40 };
+    const root = b.addNode(at, { title: subject, root: true }, false);
+    if (existing) b.focusShape(root.id, false);
+    const stop = this.ticker(root.id, "Building the lineage");
+    let result: unknown;
+    try {
+      result = await this.run((signal) => completeJSON(ai, {
+        name: "lineage_graph",
+        system: SYSTEM,
+        user: graphPrompt(subject, ai.maxNodes, ai.maxDepth, instruction),
+        schema: GRAPH_SCHEMA as unknown as Record<string, unknown>,
+        maxTokens: MAX_TOKENS.graph,
+        signal,
+      }));
+    } finally {
+      stop();
+    }
+    if (!result || !st.getNode(root.id)) return;
+    const g = sanitizeGraph(result, Math.max(1, ai.maxNodes), Math.max(1, ai.maxDepth));
+    if (g.nodes.length === 0) {
+      this.host.toast("The model returned no nodes. Try rephrasing the prompt.");
+      return;
+    }
+    const ids = new Map<string, string>([[g.nodes[0].key, root.id]]);
+    const [first, ...rest] = g.nodes;
+    st.patchShape<LineageNode>(root.id, (n) => ({
+      ...n,
+      title: first.title || n.title,
+      summary: first.summary,
+      kind: first.kind,
+      year: first.year || undefined,
+      links: toLinks(first.links),
+    }));
+    const created = rest.map((d) => {
+      const n = toNode(d, at);
+      ids.set(d.key, n.id);
+      return n;
+    });
+    st.addShapes(created);
+    st.addEdges(g.edges.map((e) => ({ id: generateId("e"), from: ids.get(e.from)!, to: ids.get(e.to)!, label: e.label })));
+    const all = new Set([root.id, ...created.map((n) => n.id)]);
+    b.relayout(all, [root.id]);
+    st.setSelection([]);
+    st.recordHistory();
+    const bounds = unionBounds([...all].map((id) => getShapeBounds(st.get(id)!)));
+    if (bounds) b.fitBounds(bounds, { maxZoom: 1 });
+  }
+
+  // ---------- expansion ----------
+
+  async expandLink(nodeId: string, linkId: string, instruct: boolean, at: Point): Promise<void> {
+    const st = this.board.state;
+    const node = st.getNode(nodeId);
+    const link = node?.links.find((l) => l.id === linkId);
+    if (!node || !link || st.busyLinks.has(linkId)) return;
+    if (!link.label.trim()) {
+      this.board.editor.start(nodeId, `link:${linkId}`);
+      return;
+    }
+    if (!this.ready()) return;
+    let instruction: string | undefined;
+    if (instruct) {
+      const v = await askText(at, {
+        title: `Follow “${link.label}”`,
+        placeholder: "Instructions — e.g. “only primary sources”, “stay in 20th-century French theory”",
+      });
+      if (v == null) return;
+      instruction = v;
+    }
+    await this.expand(nodeId, link, instruction);
+  }
+
+  async expandNode(nodeId: string, instruct: boolean, at: Point): Promise<void> {
+    const node = this.board.state.getNode(nodeId);
+    if (!node) return;
+    if (!node.title.trim()) {
+      this.board.editor.start(nodeId, "title");
+      return;
+    }
+    if (!this.ready()) return;
+    let instruction: string | undefined;
+    if (instruct) {
+      const v = await askText(at, {
+        title: `Connections from “${node.title}”`,
+        placeholder: "Instructions — e.g. “who did this influence?”, “critics only”",
+      });
+      if (v == null) return;
+      instruction = v;
+    }
+    await this.expand(nodeId, null, instruction);
+  }
+
+  private async expand(nodeId: string, link: NodeLink | null, instruction?: string): Promise<void> {
+    const st = this.board.state;
+    const ai = { ...settings.value.ai };
+    const count = Math.max(1, Math.min(8, ai.expandCount));
+    if (link) st.setLinkBusy(link.id, true);
+    const stop = this.ticker(nodeId, link ? `Following “${truncate(link.label, 28)}”` : "Finding connections");
+    let result: unknown;
+    try {
+      result = await this.run((signal) => completeJSON(ai, {
+        name: "lineage_connections",
+        system: SYSTEM,
+        user: expansionPrompt({
+          st, node: st.getNode(nodeId)!, subject: this.host.subject(), link: link?.label, count, instruction,
+        }),
+        schema: EXPANSION_SCHEMA as unknown as Record<string, unknown>,
+        maxTokens: MAX_TOKENS.expand,
+        signal,
+      }));
+    } finally {
+      stop();
+      if (link) st.setLinkBusy(link.id, false);
+    }
+    if (!result || !st.getNode(nodeId)) return;
+    const valid = new Set(st.nodes().map((n) => n.id).filter((id) => id !== nodeId));
+    const drafts = sanitizeExpansion(result, count, valid);
+    const linkStill = link && st.getNode(nodeId)!.links.some((l) => l.id === link.id) ? link.id : undefined;
+    this.applyConnections(nodeId, linkStill, drafts);
+  }
+
+  private applyConnections(nodeId: string, linkId: string | undefined, drafts: ConnectionDraft[]): void {
+    const b = this.board;
+    const st = b.state;
+    const src = st.getNode(nodeId)!;
+    const created: LineageNode[] = [];
+    const edges: Edge[] = [];
+    for (const d of drafts) {
+      if (d.existingId) {
+        edges.push({ id: generateId("e"), from: nodeId, to: d.existingId, fromLink: linkId, label: d.label });
+        continue;
+      }
+      const n = toNode(d, src.position);
+      created.push(n);
+      edges.push({ id: generateId("e"), from: nodeId, to: n.id, fromLink: linkId, label: d.label });
+    }
+    if (created.length === 0 && edges.length === 0) {
+      this.host.toast("No new connections came back.");
+      return;
+    }
+    if (created.length) {
+      st.addShapes(created);
+      b.nodes.sync();
+      b.nodes.measureNow([nodeId, ...created.map((n) => n.id)]);
+      const createdIds = new Set(created.map((n) => n.id));
+      const sb = getShapeBounds(src);
+      const anchorY = (linkId && b.edges.sourcePoint(nodeId, linkId)?.y) || (sb.minY + sb.maxY) / 2;
+      const obstacles = st.boxes()
+        .filter((s) => s.type !== "area" && !createdIds.has(s.id) && s.id !== nodeId)
+        .map(getShapeBounds);
+      const pos = placeColumn(sb, anchorY, created.map((n) => boxSize(n)), obstacles);
+      const index = new Map(created.map((n, i) => [n.id, i]));
+      st.patchShapes((s) => (index.has(s.id) && s.type === "node" ? { ...s, position: pos[index.get(s.id)!] } : s));
+    }
+    st.addEdges(edges);
+    if (linkId) {
+      st.patchShape<LineageNode>(nodeId, (n) => ({
+        ...n, links: n.links.map((l) => (l.id === linkId ? { ...l, expanded: true } : l)),
+      }));
+    }
+    st.recordHistory();
+    this.reveal([nodeId, ...created.map((n) => n.id)]);
+  }
+
+  /** Pan (without zooming in) so `ids` are on screen, if they are not. */
+  private reveal(ids: string[]): void {
+    const st = this.board.state;
+    const bounds = unionBounds(ids.map((id) => st.get(id)).filter(Boolean).map((s) => getShapeBounds(s!)));
+    if (!bounds) return;
+    const v = this.board.viewportWorld();
+    const inside = bounds.minX >= v.minX && bounds.maxX <= v.maxX && bounds.minY >= v.minY && bounds.maxY <= v.maxY;
+    if (!inside) this.board.fitBounds(bounds, { maxZoom: st.camera.zoom, margin: 60 });
+  }
+
+  // ---------- fill ----------
+
+  async fillNode(nodeId: string): Promise<void> {
+    const b = this.board;
+    const st = b.state;
+    const node = st.getNode(nodeId);
+    if (!node || st.busyNodes.has(nodeId)) return;
+    if (!node.title.trim()) {
+      this.host.toast("Give the node a title first.");
+      b.editor.start(nodeId, "title");
+      return;
+    }
+    if (!this.ready()) return;
+    const ai = { ...settings.value.ai };
+    const stop = this.ticker(nodeId, "Filling in");
+    let result: unknown;
+    try {
+      result = await this.run((signal) => completeJSON(ai, {
+        name: "lineage_node",
+        system: SYSTEM,
+        user: fillPrompt(st, node, this.host.subject()),
+        schema: FILL_SCHEMA as unknown as Record<string, unknown>,
+        maxTokens: MAX_TOKENS.fill,
+        signal,
+      }));
+    } finally {
+      stop();
+    }
+    if (!result || !st.getNode(nodeId)) return;
+    const d = sanitizeFill(result);
+    st.patchShape<LineageNode>(nodeId, (n) => ({
+      ...n,
+      summary: n.summary.trim() ? n.summary : d.summary,
+      kind: n.kind && n.kind !== "other" ? n.kind : d.kind,
+      year: n.year || d.year || undefined,
+      links: n.links.some((l) => l.label.trim()) ? n.links : toLinks(d.links),
+    }));
+    for (const { id, label } of d.edgeLabels) {
+      const e = st.edges.find((x) => x.id === id);
+      if (e && !e.label && (e.from === nodeId || e.to === nodeId)) st.patchEdge(id, { label });
+    }
+    st.recordHistory();
+  }
+
+  // ---------- connection labels ----------
+
+  /** Label a connection. Automatic (after drawing one by hand) only when
+   *  it is unlabelled, both ends have text and a key is set; explicit
+   *  requests replace an existing label. */
+  async labelConnection(edgeId: string, explicit: boolean): Promise<void> {
+    const st = this.board.state;
+    const e = st.edges.find((x) => x.id === edgeId);
+    if (!e || (!explicit && e.label)) return;
+    if (!this.ready(explicit)) return;
+    const hasText = (id: string) => {
+      const s = st.get(id);
+      return !!s && ((s.type === "node" && !!s.title.trim()) || (s.type === "note" && !!s.text.trim()));
+    };
+    if (!hasText(e.from) || !hasText(e.to)) {
+      if (explicit) this.host.toast("Both ends need a title before a label can be suggested.");
+      return;
+    }
+    const ai = { ...settings.value.ai };
+    const result = await this.run((signal) => completeJSON(ai, {
+      name: "connection_label",
+      system: SYSTEM,
+      user: labelPrompt(st, e.from, e.to),
+      schema: LABEL_SCHEMA as unknown as Record<string, unknown>,
+      maxTokens: MAX_TOKENS.label,
+      signal,
+    }), !explicit);
+    const label = cleanLabel((result as { label?: unknown } | null)?.label);
+    const now = st.edges.find((x) => x.id === edgeId);
+    if (!label || !now || (!explicit && now.label)) return;
+    st.patchEdge(edgeId, { label });
+    st.recordHistory();
+  }
+}
+
+function toLinks(labels: string[]): NodeLink[] {
+  return labels.map((label) => ({ id: generateId("l"), label }));
+}
+
+function toNode(d: NodeDraft, at: Point): LineageNode {
+  return {
+    id: generateId("n"), type: "node",
+    position: { x: at.x, y: at.y }, width: DEFAULT_NODE_WIDTH,
+    title: d.title, summary: d.summary, kind: d.kind, year: d.year || undefined,
+    links: toLinks(d.links),
+  };
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}

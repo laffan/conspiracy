@@ -1,0 +1,184 @@
+// Boot: settings → board → projects → AI → chrome.
+
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/lora/latin-400.css";
+import "@fontsource/lora/latin-600.css";
+import "@fontsource/eb-garamond/latin-400.css";
+import "@fontsource/eb-garamond/latin-600.css";
+import "./styles/base.css";
+import "./styles/canvas.css";
+import "./styles/chrome.css";
+
+import { BoardState } from "./canvas/state";
+import { Board } from "./canvas/board";
+import { NODE_KINDS, type LineageNode } from "./canvas/types";
+import { installKeyboard } from "./canvas/keyboard";
+import { installClipboard } from "./canvas/clipboard";
+import { Minimap } from "./canvas/minimap";
+import { OutlinePanel } from "./canvas/outline";
+import { SelectionToolbar } from "./canvas/selection-toolbar";
+import { ProjectController } from "./project/controller";
+import { settings, applyAppearance } from "./settings/settings";
+import { AIController } from "./ai/actions";
+import { hasKey } from "./ai/providers";
+import { Sidebar } from "./ui/sidebar";
+import { PromptBar } from "./ui/promptbar";
+import { Toolbar } from "./ui/toolbar";
+import { SettingsModal } from "./ui/settings-modal";
+import { clearToasts, toast } from "./ui/toast";
+import { chooseFrom } from "./ui/popover";
+import { h } from "./ui/dom";
+import { I } from "./ui/icons";
+import { initPencilBridge } from "./platform/pencil";
+import { installHistoryKeys } from "./platform/history-keys";
+import { IS_TAURI, IS_WEB, isIOS, isPrimaryMod } from "./platform/env";
+
+async function boot(): Promise<void> {
+  await settings.load();
+  let theme = settings.theme();
+  applyAppearance(settings.value, theme);
+  document.documentElement.classList.toggle("is-web", IS_WEB);
+  document.documentElement.classList.toggle("is-tauri", IS_TAURI);
+  document.documentElement.classList.toggle("is-ios", isIOS());
+
+  const app = document.getElementById("app")!;
+  const state = new BoardState();
+  const modal = new SettingsModal();
+  // Assigned below; the board's hooks only run after boot.
+  let ai!: AIController;
+
+  const board = new Board(app, state, theme, {
+    expandLink: (id, link, instruct, at) => { void ai.expandLink(id, link, instruct, at); },
+    expandNode: (id, instruct, at) => { void ai.expandNode(id, instruct, at); },
+    fillNode: (id) => { void ai.fillNode(id); },
+    connected: (id) => { void ai.labelConnection(id, false); },
+    suggestLabel: (id) => { void ai.labelConnection(id, true); },
+    chooseKind: (id, at) => { void chooseKind(id, at); },
+    toast: (m) => toast(m),
+  });
+
+  async function chooseKind(id: string, at: { x: number; y: number }): Promise<void> {
+    const node = state.getNode(id);
+    if (!node) return;
+    const v = await chooseFrom(at, "Kind", NODE_KINDS.map((k) => ({
+      value: k, label: k === "other" ? "None" : k[0].toUpperCase() + k.slice(1), current: (node.kind ?? "other") === k,
+    })));
+    if (!v || !state.getNode(id)) return;
+    state.patchShape<LineageNode>(id, { kind: v === "other" ? undefined : (v as LineageNode["kind"]) });
+    state.recordHistory();
+  }
+
+  const projects = new ProjectController(state);
+  projects.isBusy = () => board.ink?.hasActiveStroke() ?? false;
+
+  // ---------- chrome ----------
+
+  const promptBar = new PromptBar(document.body, {
+    build: (prompt, instruction) => { void ai.buildInitialGraph(prompt, instruction); },
+    cancel: () => ai.cancelAll(),
+    promptChanged: (prompt) => projects.setPrompt(prompt),
+  });
+
+  ai = new AIController(board, {
+    toast: (m, action) => toast(m, action),
+    openSettings: (tab) => modal.open(tab),
+    subject: () => projects.current?.prompt ?? "",
+    setSubject: (s) => projects.setPrompt(s),
+    onBusyChange: (busy) => promptBar.setBusy(busy),
+  });
+
+  const title = h("button", { class: "cn-project-name", type: "button", title: "Projects" });
+  const sidebarBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Projects", "aria-label": "Projects" });
+  sidebarBtn.innerHTML = I.sidebar;
+  const topLeft = h("div", { class: "cn-topleft cn-ui" }, sidebarBtn, title);
+  document.body.append(topLeft);
+  const sidebar = new Sidebar(document.body, projects, {
+    openSettings: () => modal.open(),
+    toast: (m) => toast(m),
+  }, (open) => topLeft.classList.toggle("is-sidebar-open", open));
+  sidebarBtn.addEventListener("click", () => sidebar.toggle());
+  title.addEventListener("click", () => sidebar.toggle());
+
+  const outline = new OutlinePanel(document.body, board, () => settings.update({ showOutline: false }));
+  const minimap = new Minimap(document.body, board);
+  new SelectionToolbar(board.root, board);
+  new Toolbar(document.body, board);
+
+  const outlineBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Outline (⌘⇧O)", "aria-label": "Outline" });
+  outlineBtn.innerHTML = I.outline;
+  outlineBtn.addEventListener("click", () => settings.update({ showOutline: !settings.value.showOutline }));
+  const mapBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Minimap (⌘⇧M)", "aria-label": "Minimap" });
+  mapBtn.innerHTML = I.map;
+  mapBtn.addEventListener("click", () => settings.update({ showMinimap: !settings.value.showMinimap }));
+  const topRight = h("div", { class: "cn-topright cn-ui" }, outlineBtn, mapBtn);
+  document.body.append(topRight);
+
+  const hint = h("div", { class: "cn-empty-hint" },
+    h("p", { class: "cn-empty-title" }, "Name a subject above and build its lineage."),
+    h("p", null, "Double-click to add a note · N for a node · P to draw"),
+  );
+  board.overlay.append(hint);
+  board.onRender((keys) => {
+    if (keys.has("shapes")) hint.classList.toggle("is-hidden", state.shapes.length > 0);
+  });
+
+  let keyed = hasKey(settings.value.ai);
+  const applySettings = () => {
+    const s = settings.value;
+    // Adding a key retires the "add your key" toasts.
+    if (hasKey(s.ai) !== keyed) {
+      keyed = hasKey(s.ai);
+      if (keyed) clearToasts();
+    }
+    theme = settings.theme();
+    applyAppearance(s, theme);
+    board.setTheme(theme);
+    minimap.setVisible(s.showMinimap);
+    outline.setVisible(s.showOutline);
+    outlineBtn.classList.toggle("is-active", s.showOutline);
+    mapBtn.classList.toggle("is-active", s.showMinimap);
+    document.body.classList.toggle("outline-open", s.showOutline);
+  };
+  settings.onChange(applySettings);
+  applySettings();
+
+  let openedId: string | null = null;
+  projects.onChange(() => {
+    const cur = projects.current;
+    title.textContent = cur?.title || "Untitled";
+    document.title = cur ? `${cur.title} — Conspiracy` : "Conspiracy";
+    promptBar.setPrompt(cur?.prompt ?? "");
+    if (cur && cur.id !== openedId) {
+      openedId = cur.id;
+      board.editor.cancel();
+      // A project saved without a camera (new or imported) opens fitted.
+      if (!cur.camera) requestAnimationFrame(() => board.fitAll());
+    }
+  });
+
+  // ---------- input ----------
+
+  installKeyboard(board, (e) => {
+    const mod = isPrimaryMod(e);
+    if (mod && e.key === ",") { modal.open(); return true; }
+    if (mod && e.key === "\\") { sidebar.toggle(); return true; }
+    if (mod && e.shiftKey && (e.key === "o" || e.key === "O")) { settings.update({ showOutline: !settings.value.showOutline }); return true; }
+    if (mod && e.shiftKey && (e.key === "m" || e.key === "M")) { settings.update({ showMinimap: !settings.value.showMinimap }); return true; }
+    if (mod && (e.key === "s" || e.key === "S")) { void projects.flush(); return true; }
+    if (!mod && e.key === "/") { (document.querySelector(".cn-prompt-input") as HTMLInputElement | null)?.focus(); return true; }
+    return false;
+  });
+  installClipboard(board);
+  initPencilBridge(board);
+  if (__TARGET__ === "app") installHistoryKeys();
+
+  await projects.boot();
+  // Exposed for debugging and the browser tests.
+  (window as unknown as { conspiracy: unknown }).conspiracy = { state, board, projects, ai, settings };
+}
+
+boot().catch((e) => {
+  console.error(e);
+  document.body.append(h("pre", { class: "cn-fatal" }, `Conspiracy failed to start:\n${(e as Error)?.stack ?? e}`));
+});

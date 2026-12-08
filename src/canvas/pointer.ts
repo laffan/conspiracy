@@ -1,0 +1,682 @@
+// Pointer input for the board (everything outside the pen tool, which the
+// ported ink layer owns). One gesture at a time per primary pointer:
+//
+//   press ──(moves past slop)──▶ drag | marquee | pan | connect | area
+//     └──(released in place)──▶ tap  (two taps close together = double)
+//
+// Touch: one finger on the canvas pans, on a shape drags it; two fingers
+// pan/pinch; a quick two-finger tap undoes, three-finger tap redoes.
+
+import type { Board } from "./board";
+import type { AreaShape, Edge, ImageShape, LineageNode, NoteShape, Point, Shape } from "./types";
+import { DEFAULT_NODE_WIDTH } from "./types";
+import { generateId, getShapeBounds, pointInBounds } from "./utils";
+import { collectShapesInPolygon, rectPolygon } from "./selection-region";
+import { isPrimaryMod } from "../platform/env";
+
+const SLOP_MOUSE = 4;
+const SLOP_TOUCH = 9;
+const DOUBLE_MS = 330;
+const DOUBLE_DIST = 20;
+/** A click on a link label waits this long for a second click (edit)
+ *  before it expands. */
+const LINK_CLICK_DELAY = 280;
+
+type Target =
+  | { t: "empty" }
+  | { t: "shape"; id: string; field?: string }
+  | { t: "link"; id: string; linkId: string }
+  | { t: "dot"; id: string; linkId: string }
+  | { t: "node-dot"; id: string }
+  | { t: "resize"; id: string; handle: string }
+  | { t: "edge"; edgeId: string; label: boolean }
+  | { t: "kind"; id: string }
+  | { t: "ui" }
+  | { t: "editing" };
+
+interface Mods { shift: boolean; alt: boolean; mod: boolean }
+
+interface Press {
+  kind: "press";
+  pointerId: number;
+  pointerType: string;
+  target: Target;
+  x0: number; y0: number;
+  world0: Point;
+  mods: Mods;
+  wasSelected: boolean;
+}
+
+type Gesture =
+  | Press
+  | { kind: "drag"; pointerId: number; world0: Point; snapshot: Map<string, Shape>; ids: Set<string>; inkIds: Set<string> | null; dx: number; dy: number }
+  | { kind: "marquee"; pointerId: number; world0: Point; additive: boolean; base: Set<string>; el: HTMLDivElement; x0: number; y0: number }
+  | { kind: "pan"; pointerId: number; x0: number; y0: number; cam: { x: number; y: number; zoom: number } }
+  | { kind: "connect"; pointerId: number; from: string; fromLink?: string; hover: HTMLElement | null }
+  | { kind: "resize"; pointerId: number; id: string; handle: string; world0: Point; start: Shape }
+  | { kind: "area"; pointerId: number; world0: Point; el: HTMLDivElement; x0: number; y0: number };
+
+export function installPointer(board: Board): () => void {
+  const st = board.state;
+  const root = board.root;
+  let gesture: Gesture | null = null;
+  let lastTap: { t: number; x: number; y: number; type: string; target: Target } | null = null;
+  let linkTimer: number | null = null;
+
+  // ---------- classification ----------
+
+  function classify(raw: EventTarget | null): Target {
+    const el = raw instanceof Element ? raw : null;
+    if (!el) return { t: "empty" };
+    if (el.closest("[contenteditable=true], [contenteditable=plaintext-only]")) return { t: "editing" };
+    if (el.closest("button, input, select, textarea, .cn-popover, .cn-ui")) return { t: "ui" };
+    const edgeEl = el.closest<HTMLElement | SVGElement>("[data-edge]");
+    if (edgeEl) return { t: "edge", edgeId: edgeEl.dataset.edge!, label: edgeEl.classList.contains("cn-edge-label") };
+    const shapeEl = el.closest<HTMLElement>(".cn-shape");
+    if (!shapeEl) return { t: "empty" };
+    const id = shapeEl.dataset.id!;
+    const resize = el.closest<HTMLElement>("[data-resize]");
+    if (resize) return { t: "resize", id, handle: resize.dataset.resize! };
+    const dot = el.closest<HTMLElement>(".cn-dot");
+    if (dot) return { t: "dot", id, linkId: dot.dataset.link! };
+    if (el.closest(".cn-node-dot")) return { t: "node-dot", id };
+    if (el.closest("[data-meta-kind]")) return { t: "kind", id };
+    const linkRow = el.closest<HTMLElement>(".cn-link");
+    if (linkRow) return { t: "link", id, linkId: linkRow.dataset.link! };
+    const field = el.closest<HTMLElement>("[data-field]");
+    return { t: "shape", id, field: field?.dataset.field };
+  }
+
+  function strokeAt(p: Point): string | null {
+    const shapes = st.visibleShapes();
+    const tol = 6 / st.camera.zoom;
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const s = shapes[i];
+      if (s.type !== "draw" || !pointInBounds(p, getShapeBounds(s), tol)) continue;
+      const r = s.size / 2 + tol;
+      const pts = s.points;
+      if (pts.length === 1 && Math.hypot(p.x - pts[0].x, p.y - pts[0].y) <= r) return s.id;
+      for (let j = 0; j + 1 < pts.length; j++) if (segDist(p, pts[j], pts[j + 1]) <= r) return s.id;
+    }
+    return null;
+  }
+
+  function areaAt(p: Point): AreaShape | null {
+    let best: AreaShape | null = null;
+    for (const s of st.shapes) {
+      if (s.type !== "area" || !pointInBounds(p, getShapeBounds(s))) continue;
+      if (!best || s.width * s.height < best.width * best.height) best = s;
+    }
+    return best;
+  }
+
+  function targetId(t: Target): string | null {
+    return "id" in t ? t.id : null;
+  }
+
+  // ---------- pointer events ----------
+
+  const touches = new Map<number, { x: number; y: number }>();
+  let multi: { cam: { x: number; y: number; zoom: number }; mid: Point; dist: number; count: number; t0: number; moved: boolean } | null = null;
+
+  function onDown(e: PointerEvent): void {
+    if (e.button === 2) return;
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size >= 2) {
+        startMulti();
+        return;
+      }
+    }
+    // The ink layer owns pen-mode input; its events bubble through here.
+    if (st.tool === "pen" && !board.spaceHeld && e.target instanceof Node && board.inkHost.contains(e.target)) return;
+    let target = classify(e.target);
+    if (target.t === "ui" || target.t === "editing") return;
+    if (gesture) return;
+    if (board.editor.active) board.editor.commit();
+    clearLinkTimer();
+    e.preventDefault();
+    root.focus({ preventScroll: true });
+    root.setPointerCapture(e.pointerId);
+
+    const world0 = board.toWorld(e.clientX, e.clientY);
+    if (e.button === 1 || board.spaceHeld) {
+      gesture = { kind: "pan", pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, cam: { ...st.camera } };
+      return;
+    }
+    if (target.t === "empty" && st.tool === "select") {
+      const stroke = strokeAt(world0);
+      if (stroke) target = { t: "shape", id: stroke };
+    }
+    if (target.t === "resize") {
+      const s = st.get(target.id);
+      if (s) {
+        if (!st.selectedIds.has(s.id)) st.setSelection([s.id]);
+        gesture = { kind: "resize", pointerId: e.pointerId, id: s.id, handle: target.handle, world0, start: s };
+        return;
+      }
+    }
+    const id = targetId(target);
+    gesture = {
+      kind: "press", pointerId: e.pointerId, pointerType: e.pointerType, target,
+      x0: e.clientX, y0: e.clientY, world0,
+      mods: { shift: e.shiftKey, alt: e.altKey, mod: isPrimaryMod(e) },
+      wasSelected: id != null && st.selectedIds.has(id),
+    };
+  }
+
+  function onMove(e: PointerEvent): void {
+    if (e.pointerType === "touch" && touches.has(e.pointerId)) {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (multi) {
+        moveMulti();
+        return;
+      }
+    }
+    const g = gesture;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const world = board.toWorld(e.clientX, e.clientY);
+    switch (g.kind) {
+      case "press": {
+        const slop = g.pointerType === "touch" ? SLOP_TOUCH : SLOP_MOUSE;
+        if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < slop) return;
+        promote(g, e);
+        if (gesture && gesture !== g) onMove(e);
+        return;
+      }
+      case "drag": {
+        const dx = world.x - g.world0.x, dy = world.y - g.world0.y;
+        g.dx = dx; g.dy = dy;
+        st.moveFromSnapshot(g.snapshot, dx, dy);
+        if (g.inkIds) board.ink?.updateSelectionDrag(dx, dy);
+        return;
+      }
+      case "marquee": {
+        placeRect(g.el, g.x0, g.y0, e.clientX, e.clientY);
+        const hits = collectShapesInPolygon(st.visibleShapes(), rectPolygon(g.world0, world));
+        if (g.additive) for (const id of g.base) hits.add(id);
+        if (!sameSet(hits, st.selectedIds)) st.setSelection(hits);
+        return;
+      }
+      case "pan":
+        board.setCamera({ ...g.cam, x: g.cam.x + e.clientX - g.x0, y: g.cam.y + e.clientY - g.y0 });
+        return;
+      case "connect": {
+        const from = board.edges.sourcePoint(g.from, g.fromLink);
+        if (from) board.edges.showPreview(from, world);
+        const over = dropTarget(e.clientX, e.clientY, g.from);
+        if (over !== g.hover) {
+          g.hover?.classList.remove("is-connect-target");
+          over?.classList.add("is-connect-target");
+          g.hover = over;
+        }
+        return;
+      }
+      case "resize":
+        resizeTo(g, world, e.shiftKey);
+        return;
+      case "area":
+        placeRect(g.el, g.x0, g.y0, e.clientX, e.clientY);
+        return;
+    }
+  }
+
+  function promote(g: Press, e: PointerEvent): void {
+    const t = g.target;
+    switch (t.t) {
+      case "empty":
+        if (st.tool === "area") {
+          gesture = { kind: "area", pointerId: g.pointerId, world0: g.world0, el: overlayRect("cn-area-draft"), x0: g.x0, y0: g.y0 };
+        } else if (g.pointerType === "touch" || st.tool !== "select") {
+          gesture = { kind: "pan", pointerId: g.pointerId, x0: g.x0, y0: g.y0, cam: { ...st.camera } };
+        } else {
+          const additive = g.mods.shift || g.mods.mod;
+          if (!additive) st.clearSelection();
+          gesture = {
+            kind: "marquee", pointerId: g.pointerId, world0: g.world0, additive,
+            base: new Set(st.selectedIds), el: overlayRect("cn-marquee"), x0: g.x0, y0: g.y0,
+          };
+        }
+        return;
+      case "dot":
+        startConnect(g, t.id, t.linkId);
+        return;
+      case "node-dot":
+        startConnect(g, t.id);
+        return;
+      case "shape": case "link": case "kind":
+        startDrag(g, t.id, e.altKey || g.mods.alt);
+        return;
+      default:
+        gesture = null;
+    }
+  }
+
+  function startDrag(g: Press, id: string, alone: boolean): void {
+    if (!st.selectedIds.has(id)) {
+      if (g.mods.shift) st.setSelection([...st.selectedIds, id]);
+      else st.setSelection([id]);
+    }
+    const ids = st.dragSet(st.selectedIds, alone);
+    const drawIds = [...ids].filter((i) => st.get(i)?.type === "draw");
+    const inkIds = drawIds.length && board.ink ? board.ink.beginSelectionDrag(drawIds) : null;
+    const snapshot = new Map<string, Shape>();
+    for (const s of st.shapes) if (ids.has(s.id) && !inkIds?.has(s.id)) snapshot.set(s.id, s);
+    root.classList.add("is-dragging");
+    gesture = { kind: "drag", pointerId: g.pointerId, world0: g.world0, snapshot, ids, inkIds, dx: 0, dy: 0 };
+  }
+
+  function startConnect(g: Press, from: string, fromLink?: string): void {
+    root.classList.add("is-connecting");
+    gesture = { kind: "connect", pointerId: g.pointerId, from, fromLink, hover: null };
+  }
+
+  function dropTarget(x: number, y: number, from: string): HTMLElement | null {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>(".cn-shape");
+    if (!el || el.dataset.id === from) return null;
+    const s = st.get(el.dataset.id!);
+    return s && (s.type === "node" || s.type === "note" || s.type === "image") ? el : null;
+  }
+
+  function onUp(e: PointerEvent, cancelled = false): void {
+    if (e.pointerType === "touch") {
+      touches.delete(e.pointerId);
+      if (multi) {
+        if (touches.size === 0) endMulti();
+        return;
+      }
+    }
+    const g = gesture;
+    if (!g || g.pointerId !== e.pointerId) return;
+    gesture = null;
+    if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId);
+    const world = board.toWorld(e.clientX, e.clientY);
+    switch (g.kind) {
+      case "press":
+        if (!cancelled) tap(g, e);
+        return;
+      case "drag":
+        endDrag(g, cancelled);
+        return;
+      case "marquee":
+        g.el.remove();
+        return;
+      case "pan":
+        return;
+      case "connect":
+        board.edges.hidePreview();
+        g.hover?.classList.remove("is-connect-target");
+        root.classList.remove("is-connecting");
+        if (!cancelled) finishConnect(g, e, world);
+        return;
+      case "resize":
+        if (cancelled) st.patchShape(g.id, () => g.start);
+        else {
+          if (g.start.type === "area") st.reparent(new Set(st.shapes.map((s) => s.id)));
+          st.recordHistory();
+        }
+        return;
+      case "area": {
+        g.el.remove();
+        if (cancelled) return;
+        const a = g.world0, b = world;
+        const bounds = { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) };
+        if (bounds.maxX - bounds.minX < 40 || bounds.maxY - bounds.minY < 40) return;
+        board.addArea(bounds);
+        st.setTool("select");
+        return;
+      }
+    }
+  }
+
+  function endDrag(g: Extract<Gesture, { kind: "drag" }>, cancelled: boolean): void {
+    root.classList.remove("is-dragging");
+    if (cancelled) {
+      st.moveFromSnapshot(g.snapshot, 0, 0);
+      if (g.inkIds) {
+        board.ink?.updateSelectionDrag(0, 0);
+        board.ink?.endSelectionDrag();
+      }
+      return;
+    }
+    if (g.inkIds) board.ink?.endSelectionDrag();
+    if (g.dx || g.dy) {
+      st.reparent(g.ids);
+      st.recordHistory();
+    }
+  }
+
+  function finishConnect(g: Extract<Gesture, { kind: "connect" }>, e: PointerEvent, world: Point): void {
+    const over = dropTarget(e.clientX, e.clientY, g.from);
+    if (over) {
+      const edge: Edge = { id: generateId("e"), from: g.from, to: over.dataset.id!, fromLink: g.fromLink, label: "" };
+      const before = st.edges.length;
+      st.addEdges([edge]);
+      if (st.edges.length === before) return;
+      st.recordHistory();
+      board.hooks.connected(edge.id);
+      return;
+    }
+    // Pointer capture makes e.target the board; look at what is under it.
+    const under = classify(document.elementFromPoint(e.clientX, e.clientY));
+    if (under.t !== "empty") return;
+    // Dropped on empty canvas: a new node, connected, title being edited.
+    const node = board.addNode({ x: world.x + 8, y: world.y - 24 }, {}, false);
+    st.addEdges([{ id: generateId("e"), from: g.from, to: node.id, fromLink: g.fromLink, label: "" }]);
+    st.recordHistory();
+    board.nodes.sync();
+    board.editor.start(node.id, "title");
+  }
+
+  // ---------- taps ----------
+
+  function tap(g: Press, e: PointerEvent): void {
+    const now = performance.now();
+    const isDouble = lastTap != null && now - lastTap.t < DOUBLE_MS && lastTap.type === g.pointerType
+      && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < DOUBLE_DIST
+      && sameTarget(lastTap.target, g.target);
+    lastTap = isDouble ? null : { t: now, x: e.clientX, y: e.clientY, type: g.pointerType, target: g.target };
+    if (isDouble) {
+      clearLinkTimer();
+      doubleTap(g, e);
+      return;
+    }
+    const t = g.target;
+    const at = { x: e.clientX, y: e.clientY };
+    switch (t.t) {
+      case "empty": {
+        if (st.tool === "note") { board.addNote(g.world0); st.setTool("select"); return; }
+        if (st.tool === "node") { board.addNode({ x: g.world0.x - DEFAULT_NODE_WIDTH / 2, y: g.world0.y - 20 }); st.setTool("select"); return; }
+        if (st.tool === "area") {
+          board.addArea({ minX: g.world0.x - 200, minY: g.world0.y - 140, maxX: g.world0.x + 200, maxY: g.world0.y + 140 });
+          st.setTool("select");
+          return;
+        }
+        if (g.mods.shift || g.mods.mod) return;
+        const area = areaAt(g.world0);
+        if (area) st.setSelection([area.id]);
+        else st.clearSelection();
+        return;
+      }
+      case "shape": {
+        if (g.mods.shift || g.mods.mod) { st.toggleSelected(t.id); return; }
+        const s = st.get(t.id);
+        if (g.wasSelected && st.selectedIds.size === 1 && t.field && s && s.type !== "draw") {
+          board.editor.start(t.id, t.field, { caret: at });
+          return;
+        }
+        st.setSelection([t.id]);
+        return;
+      }
+      case "link": {
+        if (g.mods.shift) { st.toggleSelected(t.id); return; }
+        if (!st.selectedIds.has(t.id)) st.setSelection([t.id]);
+        if (g.mods.mod) { board.hooks.expandLink(t.id, t.linkId, true, at); return; }
+        linkTimer = window.setTimeout(() => {
+          linkTimer = null;
+          board.hooks.expandLink(t.id, t.linkId, false, at);
+        }, LINK_CLICK_DELAY);
+        return;
+      }
+      case "dot":
+        if (!st.selectedIds.has(t.id)) st.setSelection([t.id]);
+        board.hooks.expandLink(t.id, t.linkId, g.mods.mod, at);
+        return;
+      case "node-dot":
+        st.setSelection([t.id]);
+        board.hooks.expandNode(t.id, g.mods.mod, at);
+        return;
+      case "kind":
+        if (!st.selectedIds.has(t.id)) st.setSelection([t.id]);
+        board.hooks.chooseKind(t.id, at);
+        return;
+      case "edge":
+        st.selectEdge(t.edgeId);
+        return;
+    }
+  }
+
+  function doubleTap(g: Press, e: PointerEvent): void {
+    const t = g.target;
+    const at = { x: e.clientX, y: e.clientY };
+    switch (t.t) {
+      case "empty":
+        if (st.tool === "select") board.addNote({ x: g.world0.x - 8, y: g.world0.y - 12 });
+        return;
+      case "shape": {
+        const s = st.get(t.id);
+        if (!s || s.type === "draw" || s.type === "image") return;
+        st.setSelection([t.id]);
+        const field = t.field ?? (s.type === "note" ? "text" : "title");
+        board.editor.start(t.id, field, { caret: t.field ? at : undefined });
+        return;
+      }
+      case "link":
+        st.setSelection([t.id]);
+        board.editor.start(t.id, `link:${t.linkId}`, { caret: at });
+        return;
+      case "edge":
+        st.selectEdge(t.edgeId);
+        board.editor.startEdgeLabel(t.edgeId);
+        return;
+    }
+  }
+
+  function clearLinkTimer(): void {
+    if (linkTimer != null) { clearTimeout(linkTimer); linkTimer = null; }
+  }
+
+  // ---------- resize ----------
+
+  function resizeTo(g: Extract<Gesture, { kind: "resize" }>, world: Point, keepRatio: boolean): void {
+    const dx = world.x - g.world0.x, dy = world.y - g.world0.y;
+    const s = g.start;
+    switch (s.type) {
+      case "node":
+        st.patchShape<LineageNode>(s.id, { width: Math.max(180, Math.round(s.width + dx)) });
+        return;
+      case "note": {
+        const w0 = s.width ?? board.nodes.element(s.id)?.offsetWidth ?? 200;
+        st.patchShape<NoteShape>(s.id, { width: Math.max(60, Math.round(w0 + dx)) });
+        return;
+      }
+      case "area":
+        st.patchShape<AreaShape>(s.id, { width: Math.max(120, s.width + dx), height: Math.max(80, s.height + dy) });
+        return;
+      case "image": {
+        let w = Math.max(40, s.width + dx);
+        let h = Math.max(40, s.height + dy);
+        if (!keepRatio) {
+          const r = s.width / s.height;
+          if (Math.abs(dx) > Math.abs(dy)) h = w / r; else w = h * r;
+        }
+        st.patchShape<ImageShape>(s.id, { width: w, height: h });
+        return;
+      }
+    }
+  }
+
+  // ---------- multi-touch ----------
+
+  function twoTouches(): { mid: Point; dist: number } {
+    const [a, b] = [...touches.values()];
+    const r = root.getBoundingClientRect();
+    return {
+      mid: { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top },
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+
+  function startMulti(): void {
+    clearLinkTimer();
+    const g = gesture;
+    gesture = null;
+    if (g) {
+      if (g.kind === "drag") endDrag(g, true);
+      else if (g.kind === "marquee" || g.kind === "area") g.el.remove();
+      else if (g.kind === "connect") { board.edges.hidePreview(); g.hover?.classList.remove("is-connect-target"); root.classList.remove("is-connecting"); }
+      else if (g.kind === "resize") st.patchShape(g.id, () => g.start);
+    }
+    const { mid, dist } = twoTouches();
+    if (multi) {
+      // A third finger: restart the pinch from here, keep the tap count.
+      multi = { ...multi, cam: { ...st.camera }, mid, dist, count: Math.max(multi.count, touches.size) };
+      return;
+    }
+    multi = { cam: { ...st.camera }, mid, dist, count: touches.size, t0: performance.now(), moved: false };
+  }
+
+  function moveMulti(): void {
+    if (!multi || touches.size < 2) return;
+    const { mid, dist } = twoTouches();
+    if (Math.hypot(mid.x - multi.mid.x, mid.y - multi.mid.y) > 10 || Math.abs(dist - multi.dist) > 12) multi.moved = true;
+    board.applyPinch(multi.cam, multi.mid, multi.dist, mid, dist);
+  }
+
+  function endMulti(): void {
+    const m = multi;
+    multi = null;
+    if (!m || m.moved || performance.now() - m.t0 > 350) return;
+    if (m.count === 2) st.undo();
+    else if (m.count >= 3) st.redo();
+  }
+
+  // ---------- wheel / trackpad ----------
+
+  function onWheel(e: WheelEvent): void {
+    if (classify(e.target).t === "editing") return;
+    e.preventDefault();
+    const r = root.getBoundingClientRect();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+    if (e.ctrlKey || e.metaKey) {
+      board.zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * unit * 0.01));
+      return;
+    }
+    const c = st.camera;
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    const dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
+    board.setCamera({ ...c, x: c.x - dx * unit, y: c.y - dy * unit });
+  }
+
+  // WebKit (macOS Safari / WKWebView) reports trackpad pinches as gesture
+  // events rather than ctrl+wheel.
+  let gestureStart: { cam: { x: number; y: number; zoom: number }; local: Point } | null = null;
+  function onGestureStart(e: Event): void {
+    e.preventDefault();
+    const ge = e as Event & { clientX: number; clientY: number };
+    const r = root.getBoundingClientRect();
+    gestureStart = { cam: { ...st.camera }, local: { x: ge.clientX - r.left, y: ge.clientY - r.top } };
+  }
+  function onGestureChange(e: Event): void {
+    e.preventDefault();
+    if (!gestureStart) return;
+    const scale = (e as Event & { scale: number }).scale;
+    const { cam, local } = gestureStart;
+    board.applyPinch(cam, local, 100, local, 100 * scale);
+  }
+  function onGestureEnd(e: Event): void {
+    e.preventDefault();
+    gestureStart = null;
+  }
+
+  // ---------- buttons inside shapes ----------
+
+  function onClick(e: MouseEvent): void {
+    const btn = (e.target as Element | null)?.closest<HTMLElement>("button[data-action]");
+    if (!btn || !root.contains(btn)) return;
+    const shapeEl = btn.closest<HTMLElement>(".cn-shape");
+    const id = shapeEl?.dataset.id;
+    if (!id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = { x: e.clientX, y: e.clientY };
+    switch (btn.dataset.action) {
+      case "fill": board.hooks.fillNode(id); return;
+      case "expand-node": board.hooks.expandNode(id, isPrimaryMod(e), at); return;
+      case "add-link": {
+        const linkId = generateId("l");
+        st.patchShape<LineageNode>(id, (n) => ({ ...n, links: [...n.links, { id: linkId, label: "" }] }));
+        board.nodes.sync();
+        board.editor.start(id, `link:${linkId}`);
+        return;
+      }
+      case "remove-link": {
+        const linkId = btn.closest<HTMLElement>(".cn-link")?.dataset.link;
+        if (!linkId) return;
+        st.patchShape<LineageNode>(id, (n) => ({ ...n, links: n.links.filter((l) => l.id !== linkId) }));
+        // Keep the connections; they now leave from the node itself.
+        for (const ed of st.edges) if (ed.fromLink === linkId) st.patchEdge(ed.id, { fromLink: undefined });
+        st.recordHistory();
+        return;
+      }
+    }
+  }
+
+  // ---------- overlay helpers ----------
+
+  function overlayRect(cls: string): HTMLDivElement {
+    const el = document.createElement("div");
+    el.className = cls;
+    board.overlay.append(el);
+    return el;
+  }
+
+  function placeRect(el: HTMLElement, x0: number, y0: number, x1: number, y1: number): void {
+    const r = root.getBoundingClientRect();
+    el.style.left = `${Math.min(x0, x1) - r.left}px`;
+    el.style.top = `${Math.min(y0, y1) - r.top}px`;
+    el.style.width = `${Math.abs(x1 - x0)}px`;
+    el.style.height = `${Math.abs(y1 - y0)}px`;
+  }
+
+  const up = (e: PointerEvent) => onUp(e);
+  const cancel = (e: PointerEvent) => onUp(e, true);
+  const noMenu = (e: Event) => { if (gesture || multi) e.preventDefault(); };
+  root.addEventListener("pointerdown", onDown);
+  root.addEventListener("pointermove", onMove);
+  root.addEventListener("pointerup", up);
+  root.addEventListener("pointercancel", cancel);
+  root.addEventListener("wheel", onWheel, { passive: false });
+  root.addEventListener("gesturestart", onGestureStart);
+  root.addEventListener("gesturechange", onGestureChange);
+  root.addEventListener("gestureend", onGestureEnd);
+  root.addEventListener("click", onClick);
+  root.addEventListener("contextmenu", noMenu);
+  return () => {
+    clearLinkTimer();
+    root.removeEventListener("pointerdown", onDown);
+    root.removeEventListener("pointermove", onMove);
+    root.removeEventListener("pointerup", up);
+    root.removeEventListener("pointercancel", cancel);
+    root.removeEventListener("wheel", onWheel);
+    root.removeEventListener("gesturestart", onGestureStart);
+    root.removeEventListener("gesturechange", onGestureChange);
+    root.removeEventListener("gestureend", onGestureEnd);
+    root.removeEventListener("click", onClick);
+    root.removeEventListener("contextmenu", noMenu);
+  };
+}
+
+function segDist(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function sameSet(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+}
+
+function sameTarget(a: Target, b: Target): boolean {
+  if (a.t !== b.t) {
+    // A double-click that starts on a link and ends on its row's dot (or
+    // the reverse) is still one double-click on that link.
+    return false;
+  }
+  if (a.t === "empty") return true;
+  if (a.t === "edge" && b.t === "edge") return a.edgeId === b.edgeId;
+  return "id" in a && "id" in b && a.id === b.id;
+}

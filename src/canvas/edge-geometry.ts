@@ -1,7 +1,7 @@
 // Edge geometry. The node-to-node case is Hush's flowchart "closest"
 // routing (flowchart-geometry.ts): connect the pair of facing sides with
-// the larger gap, leave and arrive perpendicular to them, stop the line at
-// the arrowhead's base. The link case is new: the edge leaves from a
+// the larger gap, leave and arrive perpendicular to them. Both ends sit on
+// the boxes' borders, where the departure and arrival dots are drawn. The link case is new: the edge leaves from a
 // link's attachment dot on the source's right edge, heading right, and
 // enters whichever side of the target faces it.
 
@@ -13,18 +13,18 @@ export interface EdgeGeometry {
   p0: Pt;
   cp1: Pt;
   cp2: Pt;
-  /** End of the line — base of the arrowhead. */
+  /** End of the line: the arrival point on the target's border. */
   p3: Pt;
-  /** Arrowhead tip, just short of the target's side. */
+  /** Same as p3 (kept for callers that place things at the arrival). */
   tip: Pt;
-  /** Unit direction the arrow travels as it arrives. */
+  /** Unit direction the line travels as it arrives. */
   dir: Pt;
   /** Which side of the target it enters. */
   side: "left" | "right" | "top" | "bottom";
 }
 
-export const ARROW_SIZE = 7;
-const TIP_GAP = 4;
+/** Radius of the departure and arrival dots. */
+export const END_DOT_R = 4.5;
 /** How far a line runs straight out of its source before turning (Hush's
  *  EXIT_JUT, ×3 because a cubic hugs its first control arm for about a
  *  third of its length). */
@@ -44,8 +44,8 @@ function center(b: Bounds): Pt {
 }
 
 function finish(p0: Pt, out: Pt, side: EdgeGeometry["side"], entry: Pt, dir: Pt, outArm: number): EdgeGeometry {
-  const tip = { x: entry.x - dir.x * TIP_GAP, y: entry.y - dir.y * TIP_GAP };
-  const p3 = { x: tip.x - dir.x * ARROW_SIZE, y: tip.y - dir.y * ARROW_SIZE };
+  const tip = { ...entry };
+  const p3 = { ...entry };
   const span = Math.max(40, (Math.abs(p3.x - p0.x) + Math.abs(p3.y - p0.y)) * 0.45);
   return {
     p0,
@@ -96,7 +96,7 @@ export function dotToBox(dot: Pt, b: Bounds): EdgeGeometry {
   return finish(dot, out, down ? "top" : "bottom", entry, dir, arm(Math.abs(entry.y - dot.y)));
 }
 
-/** Slide an arrow's arriving end along the side it enters. */
+/** Slide an edge's arriving end along the side it enters. */
 export function offsetEnd(g: EdgeGeometry, d: number): EdgeGeometry {
   if (!d) return g;
   const along = g.side === "left" || g.side === "right" ? { x: 0, y: d } : { x: d, y: 0 };
@@ -109,11 +109,8 @@ export function pathD(g: EdgeGeometry): string {
   return `M${f(g.p0.x)},${f(g.p0.y)} C${f(g.cp1.x)},${f(g.cp1.y)} ${f(g.cp2.x)},${f(g.cp2.y)} ${f(g.p3.x)},${f(g.p3.y)}`;
 }
 
-export function arrowD(g: EdgeGeometry): string {
-  const { tip, dir } = g;
-  const px = -dir.y, py = dir.x;
-  const bx = tip.x - dir.x * ARROW_SIZE, by = tip.y - dir.y * ARROW_SIZE;
-  const w = ARROW_SIZE * 0.55;
+/** A dot centred on `p`, as an SVG path (departure and arrival dots). */
+export function dotD(p: Pt, r = END_DOT_R): string {
   const f = (n: number) => Math.round(n * 10) / 10;
-  return `M${f(tip.x)},${f(tip.y)} L${f(bx + px * w)},${f(by + py * w)} L${f(bx - px * w)},${f(by - py * w)} Z`;
+  return `M${f(p.x - r)},${f(p.y)} a${r},${r} 0 1,0 ${r * 2},0 a${r},${r} 0 1,0 ${-r * 2},0 Z`;
 }

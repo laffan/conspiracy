@@ -10,6 +10,7 @@
 import type { Board } from "./board";
 import type { AreaShape, Edge, ImageShape, LineageNode, NoteShape, Point, Shape } from "./types";
 import { DEFAULT_NODE_WIDTH } from "./types";
+import { openExternal } from "../platform/open";
 import { generateId, getShapeBounds, pointInBounds } from "./utils";
 import { collectShapesInPolygon, rectPolygon } from "./selection-region";
 import { isPrimaryMod } from "../platform/env";
@@ -592,6 +593,8 @@ export function installPointer(board: Board): () => void {
     const at = { x: e.clientX, y: e.clientY };
     switch (btn.dataset.action) {
       case "fill": board.hooks.fillNode(id); return;
+      case "set-ref": board.hooks.editRef(id, at); return;
+      case "open-ref": if (btn.dataset.href) void openExternal(btn.dataset.href); return;
       case "expand-node": board.hooks.expandNode(id, isPrimaryMod(e), at); return;
       case "add-link": {
         const linkId = generateId("l");

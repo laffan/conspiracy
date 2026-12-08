@@ -131,6 +131,8 @@
 .cn-build { height: 34px; }
 .cn-stop { display: none; height: 34px; color: var(--accent); }
 .cn-promptbar.is-busy .cn-stop { display: inline-flex; }
+.cn-promptbar { transition: opacity 0.18s ease, transform 0.18s ease; }
+.cn-promptbar.is-hidden { opacity: 0; pointer-events: none; transform: translate(-50%, -14px); }
 .cn-promptbar.is-shaking { animation: cn-shake 0.35s; }
 @keyframes cn-shake { 25% { transform: translateX(calc(-50% - 5px)); } 75% { transform: translateX(calc(-50% + 5px)); } }
 
@@ -426,3 +428,4 @@
 .cn-toast-close { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: 0.6; font-size: 17px; line-height: 1; }
 .cn-toast-close:hover { opacity: 1; }
 @keyframes cn-rise { from { opacity: 0; transform: translateY(8px); } }
+.cn-icon-btn.is-hidden { display: none; }

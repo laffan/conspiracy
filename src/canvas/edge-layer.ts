@@ -1,12 +1,13 @@
-// Edges: an SVG of beziers + arrowheads, and HTML labels at each curve's
-// midpoint (HTML so a label is crisp at any zoom and editable in place).
-// Arrows that arrive on the same side of the same node fan apart along
-// it, like Hush's edgeOffsets, so a node with many parents stays legible.
+// Edges: an SVG of beziers with a dot where each one departs and where it
+// arrives, and HTML labels at each curve's midpoint (HTML so a label is
+// crisp at any zoom and editable in place). Edges that arrive on the same
+// side of the same node fan apart along it, like Hush's edgeOffsets, so a
+// node with many parents stays legible.
 
 import type { BoardState } from "./state";
 import type { Edge, Point } from "./types";
 import { getShapeBounds } from "./utils";
-import { arrowD, bezier, boxToBox, dotToBox, offsetEnd, pathD, type EdgeGeometry } from "./edge-geometry";
+import { bezier, dotD, boxToBox, dotToBox, offsetEnd, pathD, type EdgeGeometry } from "./edge-geometry";
 import { linkAnchorY, titleAnchorY } from "./node-layer";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -17,7 +18,7 @@ export class EdgeLayer {
   readonly labels: HTMLDivElement;
   private g: SVGGElement;
   private preview: SVGPathElement;
-  private els = new Map<string, { g: SVGGElement; line: SVGPathElement; hit: SVGPathElement; arrow: SVGPathElement; label: HTMLDivElement }>();
+  private els = new Map<string, { g: SVGGElement; line: SVGPathElement; hit: SVGPathElement; ends: SVGPathElement; label: HTMLDivElement }>();
   private geometry = new Map<string, EdgeGeometry>();
   editingLabel: string | null = null;
 
@@ -124,9 +125,9 @@ export class EdgeLayer {
         hit.dataset.edge = e.id;
         const line = document.createElementNS(SVG_NS, "path");
         line.setAttribute("class", "cn-edge-line");
-        const arrow = document.createElementNS(SVG_NS, "path");
-        arrow.setAttribute("class", "cn-edge-arrow");
-        grp.append(hit, line, arrow);
+        const ends = document.createElementNS(SVG_NS, "path");
+        ends.setAttribute("class", "cn-edge-ends");
+        grp.append(hit, line, ends);
         this.g.insertBefore(grp, this.preview);
         const label = document.createElement("div");
         label.className = "cn-edge-label";
@@ -134,13 +135,13 @@ export class EdgeLayer {
         label.dataset.field = "label";
         label.dataset.placeholder = "label";
         this.labels.append(label);
-        rec = { g: grp, line, hit, arrow, label };
+        rec = { g: grp, line, hit, ends, label };
         this.els.set(e.id, rec);
       }
       const d = pathD(g);
       rec.line.setAttribute("d", d);
       rec.hit.setAttribute("d", d);
-      rec.arrow.setAttribute("d", arrowD(g));
+      rec.ends.setAttribute("d", `${dotD(g.p0)} ${dotD(g.p3)}`);
       const selected = st.selectedEdgeId === e.id;
       const touchesSelection = st.selectedIds.has(e.from) || st.selectedIds.has(e.to);
       rec.g.classList.toggle("is-selected", selected);

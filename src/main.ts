@@ -31,6 +31,9 @@ import { chooseFrom } from "./ui/popover";
 import { h } from "./ui/dom";
 import { I } from "./ui/icons";
 import { initPencilBridge } from "./platform/pencil";
+import { RefController } from "./refs/controller";
+import { parseRefInput } from "./refs/references";
+import { KIND_LABELS } from "./canvas/kinds";
 import { installHistoryKeys } from "./platform/history-keys";
 import { IS_TAURI, IS_WEB, isIOS, isPrimaryMod } from "./platform/env";
 
@@ -47,6 +50,7 @@ async function boot(): Promise<void> {
   const modal = new SettingsModal();
   // Assigned below; the board's hooks only run after boot.
   let ai!: AIController;
+  let refs!: RefController;
 
   const board = new Board(app, state, theme, {
     expandLink: (id, link, instruct, at) => { void ai.expandLink(id, link, instruct, at); },
@@ -55,18 +59,27 @@ async function boot(): Promise<void> {
     connected: (id) => { void ai.labelConnection(id, false); },
     suggestLabel: (id) => { void ai.labelConnection(id, true); },
     chooseKind: (id, at) => { void chooseKind(id, at); },
+    editRef: (id, at) => { void refs.edit(id, at); },
+    pasteRef: (id, text) => {
+      const ref = parseRefInput(text);
+      if (!ref) return false;
+      refs.setRef(id, ref);
+      return true;
+    },
     toast: (m) => toast(m),
   });
+  refs = new RefController(board, (m) => toast(m));
 
   async function chooseKind(id: string, at: { x: number; y: number }): Promise<void> {
     const node = state.getNode(id);
     if (!node) return;
     const v = await chooseFrom(at, "Kind", NODE_KINDS.map((k) => ({
-      value: k, label: k === "other" ? "None" : k[0].toUpperCase() + k.slice(1), current: (node.kind ?? "other") === k,
+      value: k, label: k === "other" ? "None" : KIND_LABELS[k], current: (node.kind ?? "other") === k,
     })));
     if (!v || !state.getNode(id)) return;
     state.patchShape<LineageNode>(id, { kind: v === "other" ? undefined : (v as LineageNode["kind"]) });
     state.recordHistory();
+    if (v === "work") refs.find([id]);
   }
 
   const projects = new ProjectController(state);
@@ -86,7 +99,7 @@ async function boot(): Promise<void> {
     subject: () => projects.current?.prompt ?? "",
     setSubject: (s) => projects.setPrompt(s),
     onBusyChange: (busy) => promptBar.setBusy(busy),
-  });
+  }, refs);
 
   const title = h("button", { class: "cn-project-name", type: "button", title: "Projects" });
   const sidebarBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Projects", "aria-label": "Projects" });
@@ -111,7 +124,10 @@ async function boot(): Promise<void> {
   const mapBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Minimap (⌘⇧M)", "aria-label": "Minimap" });
   mapBtn.innerHTML = I.map;
   mapBtn.addEventListener("click", () => settings.update({ showMinimap: !settings.value.showMinimap }));
-  const topRight = h("div", { class: "cn-topright cn-ui" }, outlineBtn, mapBtn);
+  const buildBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Build a graph (/)", "aria-label": "Build a graph" });
+  buildBtn.innerHTML = I.sparkle;
+  buildBtn.addEventListener("click", () => promptBar.summon());
+  const topRight = h("div", { class: "cn-topright cn-ui" }, buildBtn, outlineBtn, mapBtn);
   document.body.append(topRight);
 
   const hint = h("div", { class: "cn-empty-hint" },
@@ -121,6 +137,12 @@ async function boot(): Promise<void> {
   board.overlay.append(hint);
   board.onRender((keys) => {
     if (keys.has("shapes")) hint.classList.toggle("is-hidden", state.shapes.length > 0);
+    // "Build initial graph" steps aside once there is a graph on the board.
+    if (keys.has("shapes") || keys.has("edges")) {
+      const graph = state.edges.length > 0;
+      promptBar.setGraphExists(graph);
+      buildBtn.classList.toggle("is-hidden", !graph);
+    }
   });
 
   let keyed = hasKey(settings.value.ai);
@@ -152,6 +174,7 @@ async function boot(): Promise<void> {
     if (cur && cur.id !== openedId) {
       openedId = cur.id;
       board.editor.cancel();
+      refs.cancelAll();
       // A project saved without a camera (new or imported) opens fitted.
       if (!cur.camera) requestAnimationFrame(() => board.fitAll());
     }
@@ -166,7 +189,7 @@ async function boot(): Promise<void> {
     if (mod && e.shiftKey && (e.key === "o" || e.key === "O")) { settings.update({ showOutline: !settings.value.showOutline }); return true; }
     if (mod && e.shiftKey && (e.key === "m" || e.key === "M")) { settings.update({ showMinimap: !settings.value.showMinimap }); return true; }
     if (mod && (e.key === "s" || e.key === "S")) { void projects.flush(); return true; }
-    if (!mod && e.key === "/") { (document.querySelector(".cn-prompt-input") as HTMLInputElement | null)?.focus(); return true; }
+    if (!mod && e.key === "/") { promptBar.summon(); return true; }
     return false;
   });
   installClipboard(board);

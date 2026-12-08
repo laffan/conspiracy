@@ -10,6 +10,7 @@ export const SYSTEM = `You help a researcher map conceptual lineages: how ideas,
 Guidelines:
 - Be accurate. Use only people, works and ideas you are confident exist, with correct names, titles and dates. Prefer well-documented, citable connections. When a connection is interpretive rather than documented, label it accordingly ("parallels", "echoes") instead of asserting influence.
 - Titles: the name as it is usually written (a person's full name; a work's title, with its author in the summary if not obvious).
+- Works: when a specific paper, book, chapter or film matters, make it its own node of kind "work" with its exact title, its authors' or editors' family names in "creators", and its year of first publication. Give a DOI only when you know it exactly; DOIs are verified and links to the work are found automatically, so never invent one.
 - Summaries: one sentence, at most about 22 words, saying what the node is and why it matters to this lineage. No filler like "This is…".
 - Years: the year of the work or event, a person's active period or birth–death years, or an empty string when unknown or not meaningful. Never guess a precise year.
 - Connection labels: one or two lowercase words that read naturally as "<source> <label> <target>" — e.g. "draws on", "critiques", "extends", "coined by", "builds on", "responds to", "parallels", "applied in". Vary them; be specific.
@@ -108,7 +109,7 @@ ${neighbours.join("\n") || "(none)"}
 Unlabelled connections to label (give each a one- or two-word label):
 ${unlabelled.join("\n") || "(none)"}
 
-Write the node's summary, kind, year and links in the context of this graph.
+Write the node's summary, kind, year, creators and DOI (for a work) and links in the context of this graph.
 
 ${graphContext(st, 80)}`;
 }

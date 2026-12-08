@@ -14,9 +14,11 @@ outline, flowchart navigation) is ported from the Notebook in
 
 ## Using it
 
-- **Build Initial Graph.** Type a subject in the bar at the bottom and press
+- **Build Initial Graph.** Type a subject in the bar at the top and press
   the button (or ↩). ⌘-click the button, or press ⌘↩, to add instructions
-  first ("focus on media theory", "stay before 1950", …).
+  first ("focus on media theory", "stay before 1950", …). Once the board has
+  a graph the bar is hidden. Press / or the ✦ button at the top right to
+  bring it back for another graph.
 - **Links.** Each node lists a few "potential links": directions the lineage
   could go next.
   - Clicking a link generates three new connected nodes from it.
@@ -25,8 +27,28 @@ outline, flowchart navigation) is ported from the Notebook in
   - Double-clicking the label edits it.
 - **Edges.** Drag from any dot to connect two nodes. Drop on an empty spot to
   create a new node there. A node can have any number of incoming and
-  outgoing connections. Selecting an edge lets you edit its label, have the AI
+  outgoing connections, and every connection has a dot where it leaves and
+  where it arrives. Selecting an edge lets you edit its label, have the AI
   suggest one, reverse its direction, or delete it.
+- **Sources for works.** Works (papers, books, chapters) get links under
+  their summary:
+  - **PDF** (red badge): an open-access copy.
+  - **DOI**: the work's DOI page.
+  - A plain link: an open-access page such as PubMed Central.
+  - **Search**: a Google Scholar search, when nothing could be confirmed.
+
+  The links come from Crossref and OpenAlex, not from the model. The model is
+  asked for each work's authors and, only if it knows it exactly, its DOI.
+  - A suggested DOI is kept only if Crossref's record for it has a matching
+    title and author.
+  - Otherwise Crossref is searched by title, author and year with the same
+    check. A much later record by the same author is accepted only as a
+    reprint or translation of a pre-1980 work.
+  - OpenAlex then supplies an open-access PDF or page for the DOI.
+
+  To set a source by hand, select a node and press **Source** (an empty
+  entry looks it up again), or paste a URL or DOI while the node is
+  selected.
 - **Manual nodes.** With the Node tool (N), click to place a node and type a
   title. Then fill in the rest yourself, or press **Fill** (⌘↩ in the title)
   to have the AI complete only the empty fields.
@@ -46,10 +68,16 @@ outline, flowchart navigation) is ported from the Notebook in
     move it alone.
   - ⌘→ / ⌘↓ / ⌘← create a child, create a sibling, or go to the parent, as in
     Hush.
-- **Outline** (right sidebar, ⌘⇧O). The graph as an indented list of titles.
-  A node with several parents is repeated under each of them (marked ↗), so
-  the outline stays a tree. A connection that loops back is marked ↺ and not
-  expanded again.
+- **Outline** (right sidebar, ⌘⇧O). The graph as an indented list of
+  titles, each with a dot in its kind's colour (the same colours as on the
+  canvas).
+  - A node with several parents is repeated under each of them (marked ↗), so
+    the outline stays a tree. A connection that loops back is marked ↺ and
+    not expanded again.
+  - The chips at the top filter by kind (people, works, concepts…). Click a
+    chip to hide or show that kind; ⌥-click to show only that kind. Children
+    of hidden nodes move up to the nearest shown ancestor, marked "…".
+  - Drag the panel's left edge to resize it; double-click the edge to reset.
 
 ### Keyboard
 
@@ -69,7 +97,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | ⌘\\ | Projects sidebar |
 | ⌘⇧O, ⌘⇧M | Toggle outline, minimap |
 | ⌘, | Settings |
-| / | Focus the subject bar |
+| / | Show the subject bar (to build another graph) |
 
 ## Settings
 
@@ -84,6 +112,10 @@ outline, flowchart navigation) is ported from the Notebook in
   - effort
   - graph limits: nodes and levels for the initial graph, connections per
     expansion
+  - sources: turn the DOI/PDF lookup on or off, and an optional, free
+    [OpenAlex API key](https://openalex.org). DOI lookups work without the
+    key; with it, works Crossref has no record of are also searched by title
+    in OpenAlex.
 
 The initial graph is limited to **25 nodes** and **5 levels** by default. The
 model chooses the shape within those limits: one wide level, a long chain, or
@@ -105,6 +137,12 @@ In both cases the keys are stored **in plain text**. Requests go straight from
 the app or the browser to `api.anthropic.com` or `api.openai.com`; there is no
 server of our own in between. On the web version, anyone who can run scripts
 on the page's origin can read the key, so use a key with a spending limit.
+
+Source lookups send a work's title, authors and year (or a DOI) to
+`api.crossref.org` and `api.openalex.org`. No contact details are sent, so
+Crossref answers from its public pool, which allows one search per second.
+Lookups are queued at that rate and retried when rate-limited. A lookup that
+fails is not recorded as "nothing found", so it can be retried later.
 
 Projects can be exported to and imported from `.json` files from the sidebar.
 
@@ -152,6 +190,12 @@ npm run build:ios
 - **Signing:** set your team in Xcode, or set `bundle.iOS.developmentTeam` in
   `src-tauri/tauri.conf.json`.
 - **Info.plist:** `src-tauri/Info.ios.plist` is merged into the generated one.
+  It includes the trackpad fix from Snorkle: native indirect input, and a
+  single window scene run by Tao's `TaoSceneDelegate`. Without it, vertical
+  trackpad and mouse-wheel scrolling arrived sideways in landscape. A plist
+  change needs a rebuild (`npm run ios:dev` / `build:ios`); reloading the
+  JavaScript does not apply it. If the app was generated before this change,
+  run `npm run ios:init` again.
 - **`tauri-plugin-pencil`** (copied from Hush) provides:
   - the Pencil's double-tap, which toggles the eraser
   - hiding the status bar and home indicator
@@ -170,16 +214,11 @@ The web version is the same code built with `--mode web`:
   and file pickers.
 - The mouse and trackpad pen still works.
 
-`deploy/pages.yml` is a GitHub Actions workflow that builds `dist-web/` and
-deploys it. It is kept outside `.github/workflows/` because the session that
-wrote it could not push workflow files. To turn it on:
-
-1. Copy it into place and commit:
-   `mkdir -p .github/workflows && git mv deploy/pages.yml .github/workflows/pages.yml`
-2. Settings → Pages → Build and deployment → Source: **GitHub Actions**.
-3. Push to `main`, or run the workflow by hand from the Actions tab. By
-   default, the `github-pages` environment accepts deployments only from the
-   default branch.
+`.github/workflows/pages.yml` (on `main`) builds `dist-web/` and deploys it on
+every push to `main`, or when run by hand from the Actions tab. Pages must be
+set to deploy from GitHub Actions (Settings → Pages → Source). By default,
+the `github-pages` environment accepts deployments only from the default
+branch.
 
 The build uses relative asset paths, so it works from
 `https://<user>.github.io/<repo>/`.
@@ -192,8 +231,9 @@ src/main.ts              wiring: board, AI, sidebar, settings, toolbar
 src/canvas/              board, nodes, edges, pointer/keyboard/clipboard,
                          outline, minimap, layout; ink/ is Hush's ink engine
 src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, actions
+src/refs/                DOI / PDF lookup (Crossref, OpenAlex) and the Source button
 src/ui/                  sidebar, settings modal, toolbar, subject bar, popovers
-src/platform/            Tauri vs web: storage, files, HTTP, Pencil, ⌘Z bridge
+src/platform/            Tauri vs web: storage, files, HTTP, opening links, Pencil, ⌘Z bridge
 src-tauri/               Tauri 2 shell and tauri-plugin-pencil
-deploy/pages.yml         Pages workflow (move to .github/workflows/)
+.github/workflows/       Pages deployment (on main)
 ```

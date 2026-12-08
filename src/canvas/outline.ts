@@ -1,19 +1,31 @@
-// Right-hand outline: the lineage as an indented list of node titles.
+// Right-hand outline: the lineage as an indented list of node titles, each
+// with a dot in its kind's colour.
 //
 // A lineage is a DAG, not a tree, so a node with several parents is
 // listed under each of them (marked as a repeat) rather than breaking
 // the outline's nesting; a connection back to an ancestor is listed once,
 // marked as a loop, and not followed.
+//
+// The kind filter hides nodes of the kinds switched off; their children
+// move up to the nearest shown ancestor, so the lineage still reads as
+// one. The panel is resized by dragging its left edge.
 
 import type { Board } from "./board";
-import type { Edge, LineageNode } from "./types";
+import type { Edge, LineageNode, NodeKind } from "./types";
 import { I } from "../ui/icons";
+import { KIND_COLORS, KIND_LABELS, KIND_ORDER, KIND_PLURALS } from "./kinds";
+import { settings } from "../settings/settings";
+
+export const OUTLINE_MIN_WIDTH = 200;
+const kindOf = (n: LineageNode): NodeKind => n.kind ?? "other";
 
 interface Row {
   key: string;
   id: string;
   depth: number;
   via: string;
+  /** Some ancestors between this row and the one above it are filtered out. */
+  skipped: boolean;
   repeat: boolean;
   loop: boolean;
   hasChildren: boolean;
@@ -21,7 +33,10 @@ interface Row {
 
 const MAX_ROWS = 2000;
 
-export function buildOutline(nodes: LineageNode[], edges: Edge[], collapsed: Set<string>): Row[] {
+export function buildOutline(
+  nodes: LineageNode[], edges: Edge[], collapsed: Set<string>,
+  shownKind: (n: LineageNode) => boolean = () => true,
+): Row[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const out = new Map<string, Edge[]>();
   const hasParent = new Set<string>();
@@ -48,19 +63,40 @@ export function buildOutline(nodes: LineageNode[], edges: Edge[], collapsed: Set
 
   const rows: Row[] = [];
   const shown = new Set<string>();
-  const walk = (id: string, depth: number, via: string, path: string[], key: string) => {
+  const visited = new Set<string>();
+  /** Does `id` (or anything below it) produce a visible row? */
+  const visibleBelow = new Map<string, boolean>();
+  const anyVisible = (id: string, path: Set<string>): boolean => {
+    if (visibleBelow.has(id)) return visibleBelow.get(id)!;
+    if (shownKind(byId.get(id)!)) { visibleBelow.set(id, true); return true; }
+    if (path.has(id)) return false;
+    path.add(id);
+    const v = (out.get(id) ?? []).some((e) => anyVisible(e.to, path));
+    path.delete(id);
+    visibleBelow.set(id, v);
+    return v;
+  };
+  const walk = (id: string, depth: number, via: string, skipped: boolean, path: string[], key: string) => {
     if (rows.length >= MAX_ROWS) return;
     const loop = path.includes(id);
-    const repeat = !loop && shown.has(id);
     const kids = out.get(id) ?? [];
-    rows.push({ key, id, depth, via, repeat, loop, hasChildren: !loop && kids.length > 0 });
+    visited.add(id);
+    if (!shownKind(byId.get(id)!)) {
+      // Filtered out: its children take its place.
+      if (loop) return;
+      for (const e of kids) walk(e.to, depth, "", true, [...path, id], `${key}/${e.id}`);
+      return;
+    }
+    const repeat = !loop && shown.has(id);
+    const hasChildren = !loop && kids.some((e) => anyVisible(e.to, new Set()));
+    rows.push({ key, id, depth, via, skipped, repeat, loop, hasChildren });
     shown.add(id);
     if (loop || collapsed.has(key)) return;
-    for (const e of kids) walk(e.to, depth + 1, e.label, [...path, id], `${key}/${e.id}`);
+    for (const e of kids) walk(e.to, depth + 1, e.label, false, [...path, id], `${key}/${e.id}`);
   };
-  for (const r of roots) walk(r.id, 0, "", [], r.id);
+  for (const r of roots) walk(r.id, 0, "", false, [], r.id);
   // Whatever is only reachable through a cycle.
-  for (const n of nodes.slice().sort(byPlace)) if (!shown.has(n.id)) walk(n.id, 0, "", [], n.id);
+  for (const n of nodes.slice().sort(byPlace)) if (!visited.has(n.id)) walk(n.id, 0, "", false, [], n.id);
   return rows;
 }
 
@@ -68,6 +104,8 @@ export class OutlinePanel {
   readonly el: HTMLElement;
   private list: HTMLDivElement;
   private count: HTMLSpanElement;
+  private filter: HTMLDivElement;
+  private filterKey = "";
   private collapsed = new Set<string>();
   private queued = false;
   private visible = false;
@@ -88,10 +126,18 @@ export class OutlinePanel {
     close.innerHTML = I.close;
     close.addEventListener("click", onClose);
     head.append(title, this.count, close);
+    this.filter = document.createElement("div");
+    this.filter.className = "cn-outline-filter";
+    this.filter.addEventListener("click", (e) => this.onFilterClick(e));
     this.list = document.createElement("div");
     this.list.className = "cn-outline-list";
-    this.el.append(head, this.list);
+    const grip = document.createElement("div");
+    grip.className = "cn-outline-resize";
+    grip.title = "Drag to resize · double-click to reset";
+    this.installResize(grip);
+    this.el.append(grip, head, this.filter, this.list);
     parent.append(this.el);
+    this.applyWidth(settings.value.outlineWidth);
 
     this.off = board.onRender((keys) => {
       if (keys.has("shapes") || keys.has("edges") || keys.has("selectedIds")) this.schedule();
@@ -105,6 +151,115 @@ export class OutlinePanel {
     });
     this.list.addEventListener("pointerover", (e) => this.hover((e.target as Element).closest<HTMLElement>(".cn-outline-row")?.dataset.id ?? null));
     this.list.addEventListener("pointerleave", () => this.hover(null));
+  }
+
+  // ---------- width ----------
+
+  private applyWidth(w: number): void {
+    document.documentElement.style.setProperty("--outline-w", `${this.clampWidth(w)}px`);
+  }
+
+  private clampWidth(w: number): number {
+    return Math.round(Math.max(OUTLINE_MIN_WIDTH, Math.min(w, window.innerWidth * 0.6)));
+  }
+
+  private installResize(grip: HTMLElement): void {
+    let start: { x: number; w: number; id: number } | null = null;
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      start = { x: e.clientX, w: this.el.getBoundingClientRect().width, id: e.pointerId };
+      document.documentElement.classList.add("is-resizing-outline");
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      this.applyWidth(start.w + (start.x - e.clientX));
+    });
+    const end = (e: PointerEvent) => {
+      if (!start || e.pointerId !== start.id) return;
+      const w = this.clampWidth(start.w + (start.x - e.clientX));
+      start = null;
+      document.documentElement.classList.remove("is-resizing-outline");
+      settings.update({ outlineWidth: w });
+    };
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+    grip.addEventListener("dblclick", () => {
+      settings.update({ outlineWidth: 280 });
+      this.applyWidth(280);
+    });
+    window.addEventListener("resize", () => this.applyWidth(settings.value.outlineWidth));
+  }
+
+  // ---------- kind filter ----------
+
+  private hiddenKinds(): Set<string> {
+    return new Set(settings.value.outlineHiddenKinds);
+  }
+
+  private onFilterClick(e: MouseEvent): void {
+    const chip = (e.target as Element).closest<HTMLElement>("[data-kind]");
+    if (!chip) return;
+    const kind = chip.dataset.kind!;
+    const present = this.presentKinds();
+    let hidden = this.hiddenKinds();
+    if (kind === "*") {
+      hidden = new Set();
+    } else if (e.altKey || e.metaKey) {
+      // ⌥/⌘-click: only this kind.
+      hidden = new Set(present.filter((k) => k !== kind));
+    } else if (hidden.has(kind)) {
+      hidden.delete(kind);
+    } else {
+      hidden.add(kind);
+    }
+    settings.update({ outlineHiddenKinds: [...hidden] });
+    this.render();
+  }
+
+  private presentKinds(): NodeKind[] {
+    const have = new Set(this.board.state.nodes().map(kindOf));
+    return KIND_ORDER.filter((k) => have.has(k));
+  }
+
+  private renderFilter(nodes: LineageNode[]): void {
+    const counts = new Map<NodeKind, number>();
+    for (const n of nodes) counts.set(kindOf(n), (counts.get(kindOf(n)) ?? 0) + 1);
+    const kinds = KIND_ORDER.filter((k) => counts.has(k));
+    const hidden = this.hiddenKinds();
+    const key = JSON.stringify([kinds.map((k) => [k, counts.get(k)]), [...hidden].sort()]);
+    if (key === this.filterKey) return;
+    this.filterKey = key;
+    this.filter.replaceChildren();
+    this.filter.classList.toggle("is-empty", kinds.length < 2);
+    for (const k of kinds) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cn-outline-chip";
+      b.dataset.kind = k;
+      b.classList.toggle("is-off", hidden.has(k));
+      b.setAttribute("aria-pressed", String(!hidden.has(k)));
+      b.title = `${hidden.has(k) ? "Show" : "Hide"} ${KIND_PLURALS[k].toLowerCase()} · ⌥-click to show only these`;
+      const dot = document.createElement("span");
+      dot.className = "cn-kind-dot";
+      dot.style.background = KIND_COLORS[k];
+      const label = document.createElement("span");
+      label.textContent = KIND_PLURALS[k];
+      const n = document.createElement("span");
+      n.className = "cn-outline-chip-count";
+      n.textContent = String(counts.get(k));
+      b.append(dot, label, n);
+      this.filter.append(b);
+    }
+    if (kinds.some((k) => hidden.has(k))) {
+      const all = document.createElement("button");
+      all.type = "button";
+      all.className = "cn-outline-chip cn-outline-chip-all";
+      all.dataset.kind = "*";
+      all.textContent = "Show all";
+      this.filter.append(all);
+    }
   }
 
   setVisible(on: boolean): void {
@@ -147,9 +302,12 @@ export class OutlinePanel {
   render(): void {
     const st = this.board.state;
     const nodes = st.nodes();
-    const rows = buildOutline(nodes, st.edges, this.collapsed);
+    const hidden = this.hiddenKinds();
+    this.renderFilter(nodes);
+    const rows = buildOutline(nodes, st.edges, this.collapsed, (n) => !hidden.has(kindOf(n)));
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    this.count.textContent = nodes.length ? String(nodes.length) : "";
+    const shownCount = hidden.size ? nodes.filter((n) => !hidden.has(kindOf(n))).length : nodes.length;
+    this.count.textContent = !nodes.length ? "" : shownCount === nodes.length ? String(nodes.length) : `${shownCount} of ${nodes.length}`;
     const frag = document.createDocumentFragment();
     for (const r of rows) {
       const n = byId.get(r.id)!;
@@ -169,12 +327,18 @@ export class OutlinePanel {
         toggle.classList.toggle("is-collapsed", this.collapsed.has(r.key));
       }
       row.append(toggle);
-      if (r.via) {
+      if (r.via || r.skipped) {
         const via = document.createElement("span");
         via.className = "cn-outline-via";
-        via.textContent = r.via;
+        via.textContent = r.via || "…";
+        if (r.skipped) via.title = "Through nodes hidden by the filter";
         row.append(via);
       }
+      const dot = document.createElement("span");
+      dot.className = "cn-kind-dot";
+      dot.style.background = KIND_COLORS[kindOf(n)];
+      dot.title = KIND_LABELS[kindOf(n)];
+      row.append(dot);
       const label = document.createElement("span");
       label.className = "cn-outline-label";
       label.textContent = n.title || "Untitled";
@@ -192,7 +356,7 @@ export class OutlinePanel {
     if (rows.length === 0) {
       const empty = document.createElement("div");
       empty.className = "cn-outline-empty";
-      empty.textContent = "No nodes yet.";
+      empty.textContent = nodes.length ? "Nothing of the kinds shown." : "No nodes yet.";
       frag.append(empty);
     }
     this.list.replaceChildren(frag);

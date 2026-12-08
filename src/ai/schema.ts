@@ -7,6 +7,7 @@
 // lengths, drop dangling references and enforce the node / depth limits.
 
 import { NODE_KINDS, type NodeKind } from "../canvas/types";
+import { extractDoi } from "../refs/references";
 
 const str = (description: string) => ({ type: "string", description });
 
@@ -15,6 +16,8 @@ const NODE_PROPS = {
   summary: str("One very brief sentence (at most ~22 words) on what it is and why it matters in this lineage."),
   kind: { type: "string", enum: NODE_KINDS, description: "What sort of thing this is." },
   year: str("A date label such as \"1998\", \"1920s\" or \"c. 350 BCE\"; empty string when not meaningful or not known."),
+  creators: str("For a work (paper, book, chapter, film…): its authors' or editors' family names, comma-separated, e.g. \"van Dijck\". Empty string for anything that is not a work."),
+  doi: str("For a work: its DOI, e.g. \"10.1515/9780804779517\", only if you know it exactly. DOIs are checked against Crossref; an empty string is always better than a guess."),
   links: {
     type: "array",
     description: "2–4 short labels (2–5 words) naming directions this lineage could be followed further from this node, not already shown in the graph.",
@@ -22,7 +25,7 @@ const NODE_PROPS = {
   },
 } as const;
 
-const NODE_KEYS = ["title", "summary", "kind", "year", "links"];
+const NODE_KEYS = ["title", "summary", "kind", "year", "creators", "doi", "links"];
 
 export const GRAPH_SCHEMA = {
   type: "object",
@@ -82,7 +85,7 @@ const { title: _title, ...FILL_NODE_PROPS } = NODE_PROPS;
 export const FILL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "kind", "year", "links", "edgeLabels"],
+  required: ["summary", "kind", "year", "creators", "doi", "links", "edgeLabels"],
   properties: {
     ...FILL_NODE_PROPS,
     edgeLabels: {
@@ -112,6 +115,9 @@ export interface NodeDraft {
   summary: string;
   kind: NodeKind;
   year: string;
+  creators: string;
+  /** Unverified until the reference lookup confirms it. */
+  doi: string;
   links: string[];
 }
 
@@ -151,6 +157,8 @@ function node(v: unknown): NodeDraft {
     summary: clean(o.summary, 280),
     kind,
     year: clean(o.year, 32),
+    creators: clean(o.creators, 120),
+    doi: typeof o.doi === "string" ? (extractDoi(o.doi) ?? "") : "",
     links: [...new Set(links)].slice(0, 5),
   };
 }

@@ -30,7 +30,7 @@ export function layeredLayout(
   edges: { from: string; to: string }[],
   opts: LayoutOptions = {},
 ): Map<string, Point> {
-  const gapX = opts.gapX ?? 130;
+  const gapX = opts.gapX ?? 260;
   const gapY = opts.gapY ?? 36;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const out = new Map<string, Point>();
@@ -150,7 +150,7 @@ export function layeredLayout(
  *  nearest free slot in it would be far above or below the anchor. */
 export function placeColumn(
   source: Bounds, anchorY: number, sizes: { w: number; h: number }[],
-  obstacles: Bounds[], gapX = 120, gapY = 28,
+  obstacles: Bounds[], gapX = 240, gapY = 28,
 ): Point[] {
   const total = sizes.reduce((s, z) => s + z.h, 0) + gapY * Math.max(0, sizes.length - 1);
   const width = Math.max(...sizes.map((z) => z.w));
@@ -161,7 +161,7 @@ export function placeColumn(
   };
   let best: { x: number; top: number; cost: number } | null = null;
   for (let k = 0; k < 5; k++) {
-    const x = source.maxX + gapX + k * (width + gapX * 0.6);
+    const x = source.maxX + gapX + k * (width + gapX * 0.5);
     // Each further column costs about as much as moving 2.5 rows away.
     const colCost = k * 260;
     if (best && colCost >= best.cost) break;

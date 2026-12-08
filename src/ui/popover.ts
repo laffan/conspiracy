@@ -43,21 +43,27 @@ function open<T>(el: HTMLElement, at: { x: number; y: number }, wire: (done: (v:
   });
 }
 
-export function askText(at: { x: number; y: number }, opts: { title: string; placeholder?: string; submit?: string; initial?: string }): Promise<string | null> {
+export function askText(at: { x: number; y: number }, opts: {
+  title: string; placeholder?: string; submit?: string; initial?: string;
+  /** Resolve with "" (not null) when submitted empty. */
+  allowEmpty?: boolean;
+  hint?: string;
+  rows?: number;
+}): Promise<string | null> {
   const el = document.createElement("div");
   el.className = "cn-popover cn-ask";
   const title = document.createElement("div");
   title.className = "cn-popover-title";
   title.textContent = opts.title;
   const input = document.createElement("textarea");
-  input.rows = 3;
+  input.rows = opts.rows ?? 3;
   input.placeholder = opts.placeholder ?? "";
   input.value = opts.initial ?? "";
   const row = document.createElement("div");
   row.className = "cn-popover-row";
   const hint = document.createElement("span");
   hint.className = "cn-popover-hint";
-  hint.textContent = "↩ to run · esc to cancel";
+  hint.textContent = opts.hint ?? "↩ to run · esc to cancel";
   const go = document.createElement("button");
   go.className = "cn-btn cn-btn-primary";
   go.textContent = opts.submit ?? "Generate";
@@ -66,7 +72,7 @@ export function askText(at: { x: number; y: number }, opts: { title: string; pla
   return open<string>(el, at, (done) => {
     const submit = () => {
       const v = input.value.trim();
-      done(v || null);
+      done(v || (opts.allowEmpty ? "" : null));
     };
     go.addEventListener("click", submit);
     input.addEventListener("keydown", (e) => {

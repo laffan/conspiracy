@@ -70,6 +70,7 @@ export class NodeLayer {
         selected: st.selectedIds.has(s.id),
         busy: st.busyNodes.get(s.id) ?? null,
         busyLinks: st.busyLinks,
+        refPending: st.refPending.has(s.id),
         editing: editingField,
         linkedLinks: linked,
       });

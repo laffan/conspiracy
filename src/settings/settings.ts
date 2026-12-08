@@ -20,6 +20,10 @@ export interface AISettings {
   maxDepth: number;
   /** New connections generated when a link is clicked. */
   expandCount: number;
+  /** Look up DOIs and open-access PDFs for works (Crossref, OpenAlex). */
+  findSources: boolean;
+  /** Optional free OpenAlex API key (enables its title search). */
+  openalexKey: string;
 }
 
 export interface AppSettings {
@@ -33,6 +37,10 @@ export interface AppSettings {
   nodeFont: NodeFont;
   showMinimap: boolean;
   showOutline: boolean;
+  /** Width of the outline panel in px. */
+  outlineWidth: number;
+  /** Node kinds hidden in the outline. */
+  outlineHiddenKinds: string[];
   ai: AISettings;
 }
 
@@ -47,6 +55,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   nodeFont: "system",
   showMinimap: true,
   showOutline: false,
+  outlineWidth: 280,
+  outlineHiddenKinds: [],
   ai: {
     provider: "anthropic",
     anthropicKey: "",
@@ -57,6 +67,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxNodes: 25,
     maxDepth: 5,
     expandCount: 3,
+    findSources: true,
+    openalexKey: "",
   },
 };
 

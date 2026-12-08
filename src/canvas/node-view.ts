@@ -8,6 +8,8 @@
 import type { AreaShape, BoxShape, ImageShape, LineageNode, NoteShape } from "./types";
 import { DEFAULT_NODE_WIDTH } from "./types";
 import { I } from "../ui/icons";
+import { KIND_COLORS, KIND_LABELS } from "./kinds";
+import { doiUrl, hostOf, scholarUrl } from "../refs/references";
 
 export interface ViewFlags {
   selected: boolean;
@@ -17,12 +19,9 @@ export interface ViewFlags {
   editing: string | null;
   /** Links that have outgoing edges. */
   linkedLinks: Set<string>;
+  /** A DOI / PDF lookup is running for this node. */
+  refPending: boolean;
 }
-
-const KIND_LABEL: Record<string, string> = {
-  concept: "Concept", person: "Person", work: "Work", theory: "Theory",
-  movement: "Movement", event: "Event", institution: "Institution", other: "",
-};
 
 function div(cls: string, attrs: Record<string, string> = {}): HTMLDivElement {
   const d = document.createElement("div");
@@ -45,6 +44,7 @@ export function createShapeElement(s: BoxShape): HTMLElement {
         div("cn-meta"),
         div("cn-title cn-field", { "data-field": "title", "data-placeholder": "Title" }),
         div("cn-summary cn-field", { "data-field": "summary", "data-placeholder": "Summary" }),
+        div("cn-refs"),
         div("cn-links"),
         div("cn-node-actions"),
         div("cn-busy"),
@@ -96,6 +96,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   el.classList.toggle("is-busy", !!f.busy);
   el.classList.toggle("has-image", !!s.image);
   el.dataset.kind = s.kind || "";
+  el.style.setProperty("--kind", KIND_COLORS[s.kind || "other"]);
 
   const thumb = el.querySelector(".cn-thumb") as HTMLDivElement;
   if (s.image) {
@@ -113,7 +114,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
 
   const meta = el.querySelector(".cn-meta") as HTMLDivElement;
   if (f.editing !== "year") {
-    const kind = KIND_LABEL[s.kind || ""] || "";
+    const kind = s.kind && s.kind !== "other" ? KIND_LABELS[s.kind] : "";
     meta.replaceChildren();
     if (kind) {
       const k = document.createElement("span");
@@ -135,6 +136,8 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   const summary = el.querySelector(".cn-summary") as HTMLElement;
   setText(summary, s.summary, f.editing, "summary");
   summary.classList.toggle("is-empty", !s.summary);
+
+  updateRefs(el.querySelector(".cn-refs") as HTMLDivElement, s, f.refPending);
 
   const links = el.querySelector(".cn-links") as HTMLDivElement;
   const editingLink = f.editing?.startsWith("link:") ? f.editing.slice(5) : null;
@@ -184,6 +187,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
     actions.append(
       mk("fill", "Fill", I.sparkle, "Fill in summary and links with AI (⌘↩ in the title)"),
       mk("add-link", "Link", I.plus, "Add a link"),
+      mk("set-ref", "Source", I.source, "Set the DOI, PDF or web address for this work, or look it up"),
       mk("expand-node", "More", I.sparkle, "Generate connections from this node (⌘-click for instructions)"),
     );
   }
@@ -191,6 +195,49 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
 
   const busy = el.querySelector(".cn-busy") as HTMLDivElement;
   busy.textContent = f.busy || "";
+}
+
+/** The DOI / PDF / web pills under the summary. Rebuilt only when what
+ *  they show changes. */
+function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void {
+  const r = s.ref;
+  const searchable = s.kind === "work" && !r && s.refLookup === "none" && !!s.title.trim();
+  const key = JSON.stringify([r?.doi, r?.pdf, r?.url, r?.source, pending, searchable && scholarUrl(s)]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren();
+  const pill = (cls: string, href: string, icon: string, label: string, detail: string, title: string) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `cn-ref ${cls}`;
+    b.dataset.action = "open-ref";
+    b.dataset.href = href;
+    b.title = title;
+    b.innerHTML = `${icon}<span class="cn-ref-label"></span><span class="cn-ref-detail"></span>`;
+    b.querySelector(".cn-ref-label")!.textContent = label;
+    b.querySelector(".cn-ref-detail")!.textContent = detail;
+    box.append(b);
+  };
+  const byHand = r?.source === "user";
+  if (r?.pdf) {
+    pill("cn-ref-pdf", r.pdf, I.doc, "PDF", hostOf(r.pdf), byHand ? `${r.pdf}\nAdded by hand` : `${r.pdf}\nOpen-access copy found through OpenAlex`);
+  }
+  if (r?.doi) {
+    pill("cn-ref-doi", doiUrl(r.doi), I.external, "DOI", r.doi, byHand ? `${doiUrl(r.doi)}\nAdded by hand` : `${doiUrl(r.doi)}\nConfirmed in Crossref`);
+  }
+  if (r?.url && !r.pdf) {
+    pill("cn-ref-web", r.url, I.link, hostOf(r.url) || "Link", "", byHand ? `${r.url}\nAdded by hand` : `${r.url}\nOpen-access page found through OpenAlex`);
+  }
+  if (pending) {
+    const p = document.createElement("span");
+    p.className = "cn-ref cn-ref-pending";
+    p.textContent = "Finding source…";
+    box.append(p);
+  } else if (searchable) {
+    pill("cn-ref-search", scholarUrl(s), I.search, "Search", "Google Scholar",
+      "No DOI or open-access copy could be confirmed. Search Google Scholar for this work.");
+  }
+  box.classList.toggle("is-empty", box.childElementCount === 0);
 }
 
 function updateNote(el: HTMLElement, s: NoteShape, f: ViewFlags): void {

@@ -114,13 +114,6 @@
   vertical-align: 1px;
   background: var(--kind, var(--faint));
 }
-.cn-node[data-kind="person"] { --kind: #d4793b; }
-.cn-node[data-kind="work"] { --kind: #3e8ed0; }
-.cn-node[data-kind="concept"] { --kind: #8e6bd8; }
-.cn-node[data-kind="theory"] { --kind: #c04f8e; }
-.cn-node[data-kind="movement"] { --kind: #3aa676; }
-.cn-node[data-kind="event"] { --kind: #c9a227; }
-.cn-node[data-kind="institution"] { --kind: #6b7c93; }
 .cn-year { text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .cn-year:empty::before { content: none; }
 .cn-node.is-selected .cn-year:empty::before, .cn-year.is-editing:empty::before { content: "year"; color: var(--faint); }
@@ -138,6 +131,49 @@
   color: color-mix(in srgb, var(--fg) 78%, transparent);
 }
 .cn-summary.is-empty:not(.is-editing) { display: none; }
+
+/* Sources: PDF, DOI, web page, or a search when none was confirmed. */
+.cn-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+.cn-refs.is-empty { display: none; }
+.cn-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--ui-font);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cn-ref svg { width: 13px; height: 13px; flex: none; }
+.cn-ref-label { color: var(--fg); letter-spacing: 0.02em; }
+.cn-ref-detail { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cn-ref-detail:empty { display: none; }
+.cn-ref:hover { border-color: color-mix(in srgb, var(--fg) 35%, transparent); color: var(--fg); }
+.cn-ref-doi .cn-ref-detail { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; }
+/* PDF links get their own format: a document badge in red. */
+.cn-ref-pdf {
+  --pdf: #d93f3f;
+  border-color: color-mix(in srgb, var(--pdf) 45%, transparent);
+  background: color-mix(in srgb, var(--pdf) 9%, transparent);
+  color: color-mix(in srgb, var(--pdf) 75%, var(--fg));
+}
+.cn-ref-pdf .cn-ref-label { color: var(--pdf); font-weight: 700; letter-spacing: 0.06em; }
+.cn-ref-pdf:hover { border-color: var(--pdf); color: var(--pdf); }
+.cn-ref-search { border-style: dashed; }
+.cn-ref-pending { cursor: default; border-style: dashed; font-style: italic; animation: cn-fade 0.9s ease-in-out infinite alternate; }
+@keyframes cn-fade { from { opacity: 0.45; } to { opacity: 1; } }
 
 .cn-links {
   margin: 8px -14px 0 0;
@@ -345,12 +381,12 @@
 
 .cn-edges { position: absolute; pointer-events: none; overflow: visible; }
 .cn-edge-line { fill: none; stroke: color-mix(in srgb, var(--fg) 42%, transparent); stroke-width: 1.4; }
-.cn-edge-arrow { fill: color-mix(in srgb, var(--fg) 42%, transparent); }
+.cn-edge-ends { fill: color-mix(in srgb, var(--fg) 55%, var(--bg)); stroke: var(--bg); stroke-width: 1.5; paint-order: stroke; }
 .cn-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .cn-edge.is-related .cn-edge-line { stroke: color-mix(in srgb, var(--fg) 70%, transparent); }
-.cn-edge.is-related .cn-edge-arrow { fill: color-mix(in srgb, var(--fg) 70%, transparent); }
+.cn-edge.is-related .cn-edge-ends { fill: color-mix(in srgb, var(--fg) 80%, var(--bg)); }
 .cn-edge.is-selected .cn-edge-line { stroke: var(--accent); stroke-width: 2.2; }
-.cn-edge.is-selected .cn-edge-arrow { fill: var(--accent); }
+.cn-edge.is-selected .cn-edge-ends { fill: var(--accent); }
 .cn-edge-preview { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 5 4; }
 
 .cn-edge-labels { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -466,7 +502,7 @@
   transition: right 0.2s;
 }
 .cn-minimap canvas { display: block; }
-body.outline-open .cn-minimap { right: calc(284px + var(--safe-right)); }
+body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var(--safe-right)); }
 
 /* Outline */
 
@@ -476,7 +512,7 @@ body.outline-open .cn-minimap { right: calc(284px + var(--safe-right)); }
   right: calc(10px + var(--safe-right));
   bottom: calc(10px + var(--safe-bottom));
   z-index: 25;
-  width: 262px;
+  width: var(--outline-w, 280px);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ui-border);
@@ -489,6 +525,54 @@ body.outline-open .cn-minimap { right: calc(284px + var(--safe-right)); }
   transition: transform 0.2s ease;
 }
 .cn-outline.is-open { transform: none; }
+.is-resizing-outline, .is-resizing-outline * { cursor: ew-resize !important; user-select: none; -webkit-user-select: none; }
+.is-resizing-outline .cn-outline, .is-resizing-outline .cn-minimap { transition: none; }
+.cn-outline-resize {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -5px;
+  width: 10px;
+  z-index: 1;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.cn-outline-resize::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 4px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 2px;
+  background: var(--hairline);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.cn-outline-resize:hover::after, .is-resizing-outline .cn-outline-resize::after { opacity: 1; background: var(--accent); }
+
+.cn-outline-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 8px; }
+.cn-outline-filter.is-empty { display: none; }
+.cn-outline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 11.5px;
+}
+.cn-outline-chip:hover { background: var(--hover); }
+.cn-outline-chip-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cn-outline-chip.is-off { color: var(--muted); border-style: dashed; }
+.cn-outline-chip.is-off .cn-kind-dot { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.cn-outline-chip-all { color: var(--accent); border-color: transparent; }
+.cn-kind-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.cn-outline-row .cn-kind-dot { margin: 0 2px 0 1px; }
 .cn-outline header { display: flex; align-items: center; gap: 6px; padding: 8px 6px 6px 14px; }
 .cn-outline-title { font-weight: 600; }
 .cn-outline-count { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }

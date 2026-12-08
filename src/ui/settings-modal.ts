@@ -131,6 +131,11 @@ export class SettingsModal {
       field("Initial graph: nodes", this.number(2, 60, () => a().maxNodes, (v) => set({ maxNodes: v })), "Upper limit, including the subject."),
       field("Initial graph: levels", this.number(1, 25, () => a().maxDepth, (v) => set({ maxDepth: v })), "How far out from the subject the graph may reach."),
       field("Connections per expansion", this.number(1, 8, () => a().expandCount, (v) => set({ expandCount: v })), "Generated when a link is clicked."),
+      h("h3", null, "Sources"),
+      field("Find DOIs and PDFs", this.toggle(() => a().findSources, (v) => set({ findSources: v })),
+        "For works the AI adds: a DOI the model suggests is kept only if Crossref confirms it, otherwise Crossref is searched by title, author and year. An open-access PDF is then looked up in OpenAlex. Nothing is shown that these services didn't confirm."),
+      field("OpenAlex API key", this.secret(() => a().openalexKey, (v) => set({ openalexKey: v }), "optional"),
+        "Optional and free (openalex.org). DOI lookups work without it; with it, works Crossref has no record of are also searched in OpenAlex."),
     ];
   }
 

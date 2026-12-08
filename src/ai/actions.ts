@@ -9,6 +9,9 @@
 //                      labels for its unlabelled connections
 //   labelConnection    a hand-drawn connection → a one- or two-word label
 //
+// Works the model names are then handed to the RefController, which looks
+// up their DOI and an open-access PDF (src/refs).
+//
 // Every request shows a busy state on the nodes / links it concerns, can
 // run alongside others, and is cancellable. Results are written into the
 // board as one undoable step; anything the user typed meanwhile wins.
@@ -26,6 +29,7 @@ import {
 } from "./schema";
 import { SYSTEM, expansionPrompt, fillPrompt, graphPrompt, labelPrompt } from "./prompts";
 import { askText } from "../ui/popover";
+import type { RefController } from "../refs/controller";
 
 export interface ToastAction { label: string; run: () => void }
 
@@ -44,7 +48,7 @@ export class AIController {
   private jobs = new Map<number, AbortController>();
   private seq = 0;
 
-  constructor(private board: Board, private host: AIHost) {}
+  constructor(private board: Board, private host: AIHost, private refs?: RefController) {}
 
   get busy(): boolean {
     return this.jobs.size > 0;
@@ -150,11 +154,15 @@ export class AIController {
       summary: first.summary,
       kind: first.kind,
       year: first.year || undefined,
+      creators: first.creators || undefined,
       links: toLinks(first.links),
     }));
+    const suggested = new Map<string, string>();
+    if (first.doi) suggested.set(root.id, first.doi);
     const created = rest.map((d) => {
       const n = toNode(d, at);
       ids.set(d.key, n.id);
+      if (d.doi) suggested.set(n.id, d.doi);
       return n;
     });
     st.addShapes(created);
@@ -165,6 +173,7 @@ export class AIController {
     st.recordHistory();
     const bounds = unionBounds([...all].map((id) => getShapeBounds(st.get(id)!)));
     if (bounds) b.fitBounds(bounds, { maxZoom: 1 });
+    this.refs?.find([...all], suggested);
   }
 
   // ---------- expansion ----------
@@ -246,12 +255,14 @@ export class AIController {
     const src = st.getNode(nodeId)!;
     const created: LineageNode[] = [];
     const edges: Edge[] = [];
+    const suggested = new Map<string, string>();
     for (const d of drafts) {
       if (d.existingId) {
         edges.push({ id: generateId("e"), from: nodeId, to: d.existingId, fromLink: linkId, label: d.label });
         continue;
       }
       const n = toNode(d, src.position);
+      if (d.doi) suggested.set(n.id, d.doi);
       created.push(n);
       edges.push({ id: generateId("e"), from: nodeId, to: n.id, fromLink: linkId, label: d.label });
     }
@@ -281,6 +292,7 @@ export class AIController {
     }
     st.recordHistory();
     this.reveal([nodeId, ...created.map((n) => n.id)]);
+    this.refs?.find(created.map((n) => n.id), suggested);
   }
 
   /** Pan (without zooming in) so `ids` are on screen, if they are not. */
@@ -328,6 +340,7 @@ export class AIController {
       summary: n.summary.trim() ? n.summary : d.summary,
       kind: n.kind && n.kind !== "other" ? n.kind : d.kind,
       year: n.year || d.year || undefined,
+      creators: n.creators || d.creators || undefined,
       links: n.links.some((l) => l.label.trim()) ? n.links : toLinks(d.links),
     }));
     for (const { id, label } of d.edgeLabels) {
@@ -335,6 +348,7 @@ export class AIController {
       if (e && !e.label && (e.from === nodeId || e.to === nodeId)) st.patchEdge(id, { label });
     }
     st.recordHistory();
+    this.refs?.find([nodeId], d.doi ? new Map([[nodeId, d.doi]]) : new Map());
   }
 
   // ---------- connection labels ----------
@@ -381,6 +395,7 @@ function toNode(d: NodeDraft, at: Point): LineageNode {
     id: generateId("n"), type: "node",
     position: { x: at.x, y: at.y }, width: DEFAULT_NODE_WIDTH,
     title: d.title, summary: d.summary, kind: d.kind, year: d.year || undefined,
+    creators: d.creators || undefined,
     links: toLinks(d.links),
   };
 }

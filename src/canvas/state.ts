@@ -42,6 +42,8 @@ export class BoardState extends EventTarget {
   busyNodes = new Map<string, string>();
   /** Links being expanded (by link id). */
   busyLinks = new Set<string>();
+  /** Nodes whose DOI / PDF is being looked up. */
+  refPending = new Set<string>();
 
   private pending = new Set<string>();
   private flushQueued = false;
@@ -90,6 +92,7 @@ export class BoardState extends EventTarget {
     this.selectedEdgeId = null;
     this.busyNodes.clear();
     this.busyLinks.clear();
+    this.refPending.clear();
     this.undoManager.init(this.checkpoint());
     for (const k of ["layers", "activeLayerId", "shapes", "edges", "selectedIds", "camera", "busy", "history"]) this.notify(k);
   }
@@ -302,6 +305,11 @@ export class BoardState extends EventTarget {
 
   setNodeBusy(id: string, label: string | null): void {
     if (label) this.busyNodes.set(id, label); else this.busyNodes.delete(id);
+    this.notify("busy");
+  }
+
+  setRefPending(id: string, on: boolean): void {
+    if (on) this.refPending.add(id); else this.refPending.delete(id);
     this.notify("busy");
   }
 

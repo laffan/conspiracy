@@ -10,5 +10,32 @@
   -->
   <key>UIViewControllerBasedStatusBarAppearance</key>
   <true/>
+
+  <!--
+    Trackpad and mouse-wheel scrolling went sideways in landscape (a
+    vertical two-finger scroll arrived as a horizontal pan). Same fix as
+    Snorkle: native indirect input, and a single window scene run by
+    Tao's own scene delegate, so the window is created with its scene's
+    orientation instead of on the legacy app-delegate path.
+  -->
+  <key>UIApplicationSupportsIndirectInputEvents</key>
+  <true/>
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+          <key>UISceneConfigurationName</key>
+          <string>Default Configuration</string>
+          <key>UISceneDelegateClassName</key>
+          <string>TaoSceneDelegate</string>
+        </dict>
+      </array>
+    </dict>
+  </dict>
 </dict>
 </plist>

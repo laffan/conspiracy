@@ -37,6 +37,10 @@ export interface BoardHooks {
   connected(edgeId: string): void;
   /** Ask the AI for a (new) label for a connection. */
   suggestLabel(edgeId: string): void;
+  /** The Source button: set or look up a node's DOI / PDF. */
+  editRef(nodeId: string, at: Point): void;
+  /** A web address or DOI pasted onto a selected node. */
+  pasteRef(nodeId: string, text: string): boolean;
   toast(message: string): void;
 }
 

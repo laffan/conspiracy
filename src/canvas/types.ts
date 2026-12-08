@@ -85,6 +85,16 @@ export interface NodeLink {
   expanded?: boolean;
 }
 
+/** Where to read a work. `doi` and the open-access `pdf` / `url` found by
+ *  lookup are checked against Crossref and OpenAlex; `source: "user"` marks
+ *  one typed or pasted by hand. */
+export interface NodeRef {
+  doi?: string;
+  pdf?: string;
+  url?: string;
+  source?: "lookup" | "user";
+}
+
 export interface LineageNode extends ShapeBase {
   type: "node";
   position: Point;
@@ -99,6 +109,12 @@ export interface LineageNode extends ShapeBase {
   image?: string;
   /** The node the initial graph was built from. */
   root?: boolean;
+  /** Authors or editors of a work (family names), used to look it up. */
+  creators?: string;
+  /** DOI page and PDF for a work. */
+  ref?: NodeRef;
+  /** Set when a lookup found nothing (the node then offers a search). */
+  refLookup?: "none";
 }
 
 export interface NoteShape extends ShapeBase {
@@ -139,7 +155,7 @@ export interface Edge {
   label: string;
 }
 
-export const DEFAULT_NODE_WIDTH = 260;
+export const DEFAULT_NODE_WIDTH = 390;
 export const NOTE_MAX_AUTO_WIDTH = 320;
 export const FONT_FAMILY = 'var(--node-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif)';
 

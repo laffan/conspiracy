@@ -18,6 +18,9 @@ export class PromptBar {
   private input: HTMLInputElement;
   private buildBtn: HTMLButtonElement;
   private stopBtn: HTMLButtonElement;
+  private busy = false;
+  private graphExists = false;
+  private summoned = false;
 
   constructor(parent: HTMLElement, private host: PromptBarHost) {
     this.input = h("input", {
@@ -51,6 +54,11 @@ export class PromptBar {
       }
     });
     this.input.addEventListener("change", () => host.promptChanged(this.input.value.trim()));
+    this.el.addEventListener("focusout", (e) => {
+      if (e.relatedTarget instanceof Node && this.el.contains(e.relatedTarget)) return;
+      this.summoned = false;
+      this.updateHidden();
+    });
     parent.append(this.el);
   }
 
@@ -73,6 +81,7 @@ export class PromptBar {
       instruction = v;
     }
     this.input.blur();
+    this.summoned = false;
     this.host.build(prompt, instruction);
   }
 
@@ -81,6 +90,28 @@ export class PromptBar {
   }
 
   setBusy(busy: boolean): void {
+    this.busy = busy;
     this.el.classList.toggle("is-busy", busy);
+    this.updateHidden();
+  }
+
+  /** Once the board holds a graph the bar steps aside; "/" (or the
+   *  build button in the corner) brings it back. */
+  setGraphExists(exists: boolean): void {
+    this.graphExists = exists;
+    this.updateHidden();
+  }
+
+  summon(): void {
+    this.summoned = true;
+    this.updateHidden();
+    this.input.focus();
+    this.input.select();
+  }
+
+  private updateHidden(): void {
+    const hidden = this.graphExists && !this.busy && !this.summoned;
+    this.el.classList.toggle("is-hidden", hidden);
+    this.el.inert = hidden;
   }
 }

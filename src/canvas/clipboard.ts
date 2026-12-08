@@ -6,7 +6,8 @@
 //   - Pasting or dropping an image onto a node (selected, being edited, or
 //     under the drop) sets its thumbnail; elsewhere it becomes an image.
 //   - Text pasted while a field is being edited goes into that field (the
-//     editor handles it); pasted onto the canvas it becomes a note.
+//     editor handles it). A web address or DOI pasted while one node is
+//     selected becomes its source; other text becomes a note.
 
 import type { Board } from "./board";
 import type { Edge, ImageShape, LineageNode, Point, Shape } from "./types";
@@ -75,6 +76,9 @@ export function installClipboard(board: Board): () => void {
       }
       return;
     }
+    // A web address or DOI pasted onto a selected node is its source.
+    const sel = st.selectedShapes();
+    if (sel.length === 1 && sel[0].type === "node" && board.hooks.pasteRef(sel[0].id, text)) return;
     const at = pastePoint();
     board.addNote(at, text.trim(), false);
   }

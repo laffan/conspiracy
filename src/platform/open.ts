@@ -8,8 +8,10 @@ export async function openExternal(url: string): Promise<void> {
   if (!/^https?:\/\//i.test(url)) return;
   if (__TARGET__ === "app" && IS_TAURI) {
     try {
-      const { openUrl } = await import("@tauri-apps/plugin-opener");
-      await openUrl(url);
+      // The opener plugin's command, called directly so the frontend does not
+      // depend on the @tauri-apps/plugin-opener npm package.
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("plugin:opener|open_url", { url });
       return;
     } catch (e) {
       console.warn("[open] opener failed, falling back to window.open", e);

@@ -56,5 +56,9 @@ export const I = {
   external: svg('<path d="M13.5 5.5H18.5V10.5M18.5 5.5L11 13M16.5 13.5v4a1.5 1.5 0 01-1.5 1.5H7a1.5 1.5 0 01-1.5-1.5V9.5A1.5 1.5 0 017 8h4"/>'),
   search: svg('<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/>'),
   source: svg('<path d="M6 4.5h9.5a2 2 0 012 2v13l-4-2.5-4 2.5-4-2.5v-11a1.5 1.5 0 011.5-1.5z"/>'),
+  arrowLeft: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  arrowRight: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+  reload: svg('<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>'),
+  share: svg('<path d="M12 3.5v11M8 7l4-3.5L16 7"/><path d="M8.5 10.5H7a1.5 1.5 0 00-1.5 1.5v6.5A1.5 1.5 0 007 20h10a1.5 1.5 0 001.5-1.5V12a1.5 1.5 0 00-1.5-1.5h-1.5"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
 };

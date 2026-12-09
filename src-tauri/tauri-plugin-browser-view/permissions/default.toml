@@ -1,0 +1,15 @@
+"$schema" = "schemas/schema.json"
+
+[[permission]]
+identifier = "allow-register-listener"
+description = "Allow JS to listen to the browser's state events via addPluginListener()."
+commands.allow = ["registerListener"]
+
+[[permission]]
+identifier = "allow-remove-listener"
+description = "Allow JS to remove a browser state listener."
+commands.allow = ["removeListener"]
+
+[default]
+description = "Listen to the in-app browser's state. Everything else is driven from the app's Rust core."
+permissions = ["allow-register-listener", "allow-remove-listener"]

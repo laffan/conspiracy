@@ -21,6 +21,8 @@ export interface ViewFlags {
   linkedLinks: Set<string>;
   /** A DOI / PDF lookup is running for this node. */
   refPending: boolean;
+  /** Its kind is switched off in the outline's filter. */
+  faded: boolean;
 }
 
 function div(cls: string, attrs: Record<string, string> = {}): HTMLDivElement {
@@ -82,6 +84,7 @@ export function createShapeElement(s: BoxShape): HTMLElement {
 export function updateShapeElement(el: HTMLElement, s: BoxShape, f: ViewFlags): void {
   el.style.transform = `translate(${s.position.x}px, ${s.position.y}px)`;
   el.classList.toggle("is-selected", f.selected);
+  el.classList.toggle("is-faded", f.faded);
   switch (s.type) {
     case "node": return updateNode(el, s, f);
     case "note": return updateNote(el, s, f);
@@ -206,7 +209,7 @@ function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren();
-  const pill = (cls: string, href: string, icon: string, label: string, detail: string, title: string) => {
+  const pill = (cls: string, href: string, icon: string, label: string, detail: string, title: string, into: HTMLElement = box) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = `cn-ref ${cls}`;
@@ -216,14 +219,27 @@ function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void
     b.innerHTML = `${icon}<span class="cn-ref-label"></span><span class="cn-ref-detail"></span>`;
     b.querySelector(".cn-ref-label")!.textContent = label;
     b.querySelector(".cn-ref-detail")!.textContent = detail;
-    box.append(b);
+    into.append(b);
   };
   const byHand = r?.source === "user";
   if (r?.pdf) {
     pill("cn-ref-pdf", r.pdf, I.doc, "PDF", hostOf(r.pdf), byHand ? `${r.pdf}\nAdded by hand` : `${r.pdf}\nOpen-access copy found through OpenAlex`);
   }
   if (r?.doi) {
-    pill("cn-ref-doi", doiUrl(r.doi), I.external, "DOI", r.doi, byHand ? `${doiUrl(r.doi)}\nAdded by hand` : `${doiUrl(r.doi)}\nConfirmed in Crossref`);
+    // Open and copy, joined as one control.
+    const group = document.createElement("span");
+    group.className = "cn-ref-group";
+    box.append(group);
+    pill("cn-ref-doi", doiUrl(r.doi), I.external, "DOI", r.doi, byHand ? `Open ${doiUrl(r.doi)}\nAdded by hand` : `Open ${doiUrl(r.doi)}\nConfirmed in Crossref`, group);
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "cn-ref cn-ref-copy";
+    c.dataset.action = "copy-ref";
+    c.dataset.copy = doiUrl(r.doi);
+    c.title = `Copy ${doiUrl(r.doi)}`;
+    c.setAttribute("aria-label", "Copy DOI link");
+    c.innerHTML = I.copy;
+    group.append(c);
   }
   if (r?.url && !r.pdf) {
     pill("cn-ref-web", r.url, I.link, hostOf(r.url) || "Link", "", byHand ? `${r.url}\nAdded by hand` : `${r.url}\nOpen-access page found through OpenAlex`);

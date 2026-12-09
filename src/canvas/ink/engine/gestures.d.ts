@@ -1,4 +1,6 @@
 export function createGestures(opts: {
+  /** Conspiracy delta C1: new bursts are tracked only while this is true. */
+  isEnabled?: () => boolean;
   getRect: () => DOMRect | { left: number; top: number; width: number; height: number };
   pointToLocal?: (p: { x: number; y: number }) => { x: number; y: number };
   strokeEngine: object;

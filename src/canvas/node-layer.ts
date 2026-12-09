@@ -71,6 +71,7 @@ export class NodeLayer {
         busy: st.busyNodes.get(s.id) ?? null,
         busyLinks: st.busyLinks,
         refPending: st.refPending.has(s.id),
+        faded: st.isFaded(s),
         editing: editingField,
         linkedLinks: linked,
       });

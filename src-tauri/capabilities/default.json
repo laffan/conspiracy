@@ -31,6 +31,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*" }, { "url": "http://*" }]
     },
-    "pencil:default"
+    "pencil:default",
+    "browser-view:default"
   ]
 }

@@ -66,7 +66,7 @@
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  transition: box-shadow 0.15s, border-color 0.15s;
+  transition: box-shadow 0.15s, border-color 0.15s, opacity 0.18s;
 }
 .cn-node.is-root { border-color: color-mix(in srgb, var(--fg) 45%, transparent); border-width: 1.5px; }
 .cn-node.is-root .cn-title { font-size: calc(var(--node-title-size) * 1.12); }
@@ -172,8 +172,18 @@
 .cn-ref-pdf .cn-ref-label { color: var(--pdf); font-weight: 700; letter-spacing: 0.06em; }
 .cn-ref-pdf:hover { border-color: var(--pdf); color: var(--pdf); }
 .cn-ref-search { border-style: dashed; }
-.cn-ref-pending { cursor: default; border-style: dashed; font-style: italic; animation: cn-fade 0.9s ease-in-out infinite alternate; }
-@keyframes cn-fade { from { opacity: 0.45; } to { opacity: 1; } }
+/* DOI: open on the left, copy on the right, one joined control. */
+.cn-ref-group { display: inline-flex; max-width: 100%; min-width: 0; }
+.cn-ref-group .cn-ref-doi { border-top-right-radius: 0; border-bottom-right-radius: 0; min-width: 0; }
+.cn-ref-group .cn-ref-copy {
+  border-top-left-radius: 0; border-bottom-left-radius: 0;
+  margin-left: -1px; padding: 0 6px; flex: none;
+}
+.cn-ref-copy svg { width: 12px; height: 12px; }
+.cn-ref-copy.is-done { color: var(--accent); border-color: var(--accent); }
+
+.cn-ref-pending { cursor: default; border-style: dashed; font-style: italic; animation: cn-pulse 0.9s ease-in-out infinite alternate; }
+@keyframes cn-pulse { from { opacity: 0.45; } to { opacity: 1; } }
 
 .cn-links {
   margin: 8px -14px 0 0;
@@ -387,6 +397,8 @@
 .cn-edge.is-related .cn-edge-ends { fill: color-mix(in srgb, var(--fg) 80%, var(--bg)); }
 .cn-edge.is-selected .cn-edge-line { stroke: var(--accent); stroke-width: 2.2; }
 .cn-edge.is-selected .cn-edge-ends { fill: var(--accent); }
+.cn-edge { transition: opacity 0.18s; }
+.cn-edge.is-faded { opacity: 0.14; }
 .cn-edge-preview { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 5 4; }
 
 .cn-edge-labels { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -589,6 +601,9 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 }
 .cn-outline-row:hover { background: var(--hover); }
 .cn-outline-row.is-selected { background: var(--accent-soft); }
+.cn-outline-list:focus { outline: none; }
+.cn-outline-list:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+.cn-outline-list:focus .cn-outline-row.is-cursor { box-shadow: inset 2px 0 0 var(--accent); }
 .cn-outline-toggle { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .cn-outline-toggle svg { width: 14px; height: 14px; margin: 1px; transition: transform 0.12s; }
 .cn-outline-toggle.is-collapsed svg { transform: rotate(-90deg); }
@@ -607,3 +622,8 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 .cn-outline-row.is-repeat .cn-outline-label, .cn-outline-row.is-loop .cn-outline-label { color: var(--muted); }
 .cn-outline-mark { flex: none; color: var(--muted); font-size: 0.9em; }
 .cn-outline-empty { padding: 12px 10px; color: var(--muted); }
+
+/* Kinds switched off in the outline's filter fade back on the canvas. */
+.cn-shape.is-faded { opacity: 0.16; }
+.cn-shape.is-faded.is-selected, .cn-shape.is-faded:hover { opacity: 0.55; }
+.cn-edge-label.is-faded { opacity: 0.14; }

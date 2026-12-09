@@ -33,7 +33,8 @@ outline, flowchart navigation) is ported from the Notebook in
 - **Sources for works.** Works (papers, books, chapters) get links under
   their summary:
   - **PDF** (red badge): an open-access copy.
-  - **DOI**: the work's DOI page.
+  - **DOI**: the work's DOI page, with a copy button beside it that copies
+    the `https://doi.org/…` link.
   - A plain link: an open-access page such as PubMed Central.
   - **Search**: a Google Scholar search, when nothing could be confirmed.
 
@@ -49,6 +50,17 @@ outline, flowchart navigation) is ported from the Notebook in
   To set a source by hand, select a node and press **Source** (an empty
   entry looks it up again), or paste a URL or DOI while the node is
   selected.
+- **In-app browser.** In the macOS and iPad apps, links open in a modal
+  browser over the canvas rather than in Safari. It has back / forward /
+  reload buttons and an address field, with copy and share buttons joined to
+  the field. The field takes a web address, a DOI (opened at doi.org) or
+  words to search for (DuckDuckGo). The ↗ button opens the page in your
+  default browser. Keys: ⌘L address, ⌘[ / ⌘] back / forward, ⌘R reload, Esc
+  or ⌘W close.
+  - Share uses the system share sheet on iPad and the Web Share API on macOS.
+    Where the web view has no Web Share API, the address is copied instead.
+  - The web version opens links in a new tab: most sites refuse to be shown
+    inside another page.
 - **Manual nodes.** With the Node tool (N), click to place a node and type a
   title. Then fill in the rest yourself, or press **Fill** (⌘↩ in the title)
   to have the AI complete only the empty fields.
@@ -66,6 +78,11 @@ outline, flowchart navigation) is ported from the Notebook in
 - **Flowchart behaviour.**
   - Dragging a node carries the descendants that hang only from it; hold ⌥ to
     move it alone.
+  - Nodes make room on drop. Each node the dropped one lands on moves away
+    from it: down or up when the two overlap one above the other, right or
+    left when side by side. A node pushed onto another pushes that one the
+    same way, so a column shifts as one. Hold ⇧ while releasing to drop on
+    top instead. Undo restores both.
   - ⌘→ / ⌘↓ / ⌘← create a child, create a sibling, or go to the parent, as in
     Hush.
 - **Outline** (right sidebar, ⌘⇧O). The graph as an indented list of
@@ -77,7 +94,17 @@ outline, flowchart navigation) is ported from the Notebook in
   - The chips at the top filter by kind (people, works, concepts…). Click a
     chip to hide or show that kind; ⌥-click to show only that kind. Children
     of hidden nodes move up to the nearest shown ancestor, marked "…".
+  - While the outline is open, nodes of the kinds it hides fade on the
+    canvas, along with their connections.
   - Drag the panel's left edge to resize it; double-click the edge to reset.
+  - Keyboard, once the list has focus (click a row):
+    - ↑ / ↓ move through the rows, selecting each node and scrolling the
+      canvas to it if it is out of view.
+    - → unfolds a row, or steps into its first child.
+    - ← folds a row, or steps out to its parent.
+    - Home / End jump to the first / last row.
+    - ↩ edits the title.
+    - Esc returns the keys to the canvas.
 
 ### Keyboard
 
@@ -203,6 +230,23 @@ npm run build:ios
   - ⌘Z / ⇧⌘Z, which iPadOS would otherwise send to its Edit menu
 - **Pencil input:** in the iPad app only the Pencil draws; fingers pan, pinch
   and select.
+- **Touch gestures:**
+  - Outside pen mode, two-finger pan and pinch are handled by the canvas's
+    pointer code (`src/canvas/pointer.ts`). In pen mode they are handled by
+    the ink engine's recogniser (`src/canvas/ink/engine/gestures.js`).
+  - The recogniser listens on the whole window, so it used to take every
+    two-finger touch in any tool. The canvas then kept dragging, and
+    selecting, the node under the first finger while the camera zoomed.
+  - A pinch that starts with a finger on a node puts the selection back as
+    it was.
+  - Trackpad pinches arrive from WebKit both as gesture events and as
+    ctrl+wheel, so only one of the two zooms at a time.
+- **`tauri-plugin-browser-view`** shows the in-app browser on iPad. It is a
+  WKWebView over the browser modal and presents the share sheet. On macOS the
+  browser is a child webview of the main window, which needs Tauri's
+  `unstable` feature (`src-tauri/src/browser.rs`). Both are adapted from the
+  capture browser in
+  [zotero-helper](https://github.com/laffan/zotero-helper).
 
 ## Web version (GitHub Pages)
 
@@ -232,8 +276,10 @@ src/canvas/              board, nodes, edges, pointer/keyboard/clipboard,
                          outline, minimap, layout; ink/ is Hush's ink engine
 src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, actions
 src/refs/                DOI / PDF lookup (Crossref, OpenAlex) and the Source button
-src/ui/                  sidebar, settings modal, toolbar, subject bar, popovers
-src/platform/            Tauri vs web: storage, files, HTTP, opening links, Pencil, ⌘Z bridge
-src-tauri/               Tauri 2 shell and tauri-plugin-pencil
+src/ui/                  sidebar, settings modal, toolbar, subject bar, popovers,
+                         in-app browser
+src/platform/            Tauri vs web: storage, files, HTTP, clipboard, Pencil, ⌘Z bridge
+src-tauri/               Tauri 2 shell (src/browser.rs: in-app browser),
+                         tauri-plugin-pencil, tauri-plugin-browser-view
 .github/workflows/       Pages deployment (on main)
 ```

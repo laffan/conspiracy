@@ -137,6 +137,11 @@ export class Board {
     }
   }
 
+  /** The ink layer is panning or pinching with fingers. */
+  touchGestureActive(): boolean {
+    return this.panStart != null || this.pinchStart != null;
+  }
+
   setPencilOnly(on: boolean): void {
     this.pencilOnly = on;
     this.ink?.setPencilOnly(on);
@@ -180,7 +185,7 @@ export class Board {
     this.dirty = new Set();
     const has = (...k: string[]) => k.some((x) => keys.has(x));
     if (has("shapes", "selectedIds", "busy", "edges", "theme")) this.nodes.sync();
-    if (has("shapes", "edges", "selectedIds", "sizes", "theme")) this.edges.render();
+    if (has("shapes", "edges", "selectedIds", "sizes", "theme", "busy")) this.edges.render();
     if (has("camera", "viewport")) this.applyCamera();
     for (const fn of this.renderListeners) fn(keys);
   }
@@ -193,7 +198,6 @@ export class Board {
     while (step < 12) step *= 2;
     this.root.style.backgroundSize = `${step}px ${step}px`;
     this.root.style.backgroundPosition = `${c.x}px ${c.y}px`;
-    this.root.style.setProperty("--zoom", String(c.zoom));
     this.ink?.setCamera(c);
   }
 

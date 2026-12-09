@@ -390,8 +390,11 @@ export function createDrawingLayer({
   // Two/three-finger touch → undo/redo on iPad. Two-finger drift
   // promotes the burst into a pan — forwarded up to the notebook so
   // state.camera picks up the motion.
+  let inputEnabled = false;
   createGestures({
     getRect: () => svg.getBoundingClientRect(),
+    // Only while drawing: elsewhere the canvas handles touch (pointer.ts).
+    isEnabled: () => inputEnabled,
     pointToLocal,
     strokeEngine,
     selectionEngine,
@@ -539,6 +542,7 @@ export function createDrawingLayer({
   // ---------- public API ----------
 
   function setInputEnabled(enabled: boolean): void {
+    inputEnabled = enabled;
     // Two iPad WebKit quirks fixed in lockstep:
     //   1. A parent with `pointer-events: none` blocks hit-testing into
     //      its children even when those children set `auto` — so the

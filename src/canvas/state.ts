@@ -13,6 +13,7 @@ import { isBox } from "./types";
 import { UndoManager, type Checkpoint } from "./undo";
 import { boundsContain, getShapeBounds, moveShape } from "./utils";
 import { collectShapesInPolygon } from "./selection-region";
+import { makeRoom } from "./make-room";
 
 /** Keys whose change means the saved document changed. */
 export const CONTENT_KEYS = new Set(["shapes", "edges", "layers"]);
@@ -44,6 +45,8 @@ export class BoardState extends EventTarget {
   busyLinks = new Set<string>();
   /** Nodes whose DOI / PDF is being looked up. */
   refPending = new Set<string>();
+  /** Node kinds the outline's filter has switched off: faded on the canvas. */
+  fadedKinds = new Set<string>();
 
   private pending = new Set<string>();
   private flushQueued = false;
@@ -308,6 +311,17 @@ export class BoardState extends EventTarget {
     this.notify("busy");
   }
 
+  setFadedKinds(kinds: Iterable<string>): void {
+    const next = new Set(kinds);
+    if (next.size === this.fadedKinds.size && [...next].every((k) => this.fadedKinds.has(k))) return;
+    this.fadedKinds = next;
+    this.notify("busy");
+  }
+
+  isFaded(s: Shape | undefined): boolean {
+    return !!s && s.type === "node" && this.fadedKinds.size > 0 && this.fadedKinds.has(s.kind || "other");
+  }
+
   setRefPending(id: string, on: boolean): void {
     if (on) this.refPending.add(id); else this.refPending.delete(id);
     this.notify("busy");
@@ -347,6 +361,24 @@ export class BoardState extends EventTarget {
       }
     }
     return moving;
+  }
+
+  /** After `ids` were dropped, push the nodes they landed on out of the
+   *  way (make-room.ts). Returns the ids that moved. */
+  makeRoomFor(ids: Set<string>): Set<string> {
+    const nodes = this.shapes.filter((s): s is LineageNode => s.type === "node");
+    const moved = nodes.filter((n) => ids.has(n.id)).map(getShapeBounds);
+    if (!moved.length) return new Set();
+    const others = nodes.filter((n) => !ids.has(n.id)).map((n) => ({ id: n.id, b: getShapeBounds(n) }));
+    const shifts = makeRoom(moved, others);
+    if (!shifts.size) return new Set();
+    this.patchShapes((s) => {
+      const d = shifts.get(s.id);
+      return d ? moveShape(s, d.dx, d.dy) : s;
+    });
+    const pushed = new Set(shifts.keys());
+    this.reparent(pushed);
+    return pushed;
   }
 
   /** After a move, adopt dropped shapes into the smallest area that wholly

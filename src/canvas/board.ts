@@ -24,6 +24,7 @@ import type { ShimState } from "./ink/sync-shim-types";
 import { installPointer } from "./pointer";
 import { FieldEditor } from "./editing";
 import { LineageView } from "./lineage";
+import { installSelectionLink } from "./selection-link";
 
 export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 4;
@@ -102,6 +103,7 @@ export class Board {
     state.touchPanHandler = (phase, _id, x, y) => this.touchPan(phase, x, y);
 
     this.cleanup.push(installPointer(this));
+    this.cleanup.push(installSelectionLink(this));
     const ro = new ResizeObserver(() => this.invalidate(["viewport"]));
     ro.observe(this.root);
     this.cleanup.push(() => ro.disconnect());

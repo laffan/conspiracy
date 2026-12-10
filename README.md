@@ -78,6 +78,14 @@ outline, flowchart navigation) is ported from the Notebook in
   - Clicking the photo opens the article; ⌥-click opens the image's page
     with its author and licence. × (hover, node selected) removes it, and it
     is not looked up again. Changing a node's kind to Person looks one up.
+- **Words → links.** Select words in a node's summary or chat and a
+  **+ Link** button appears over them. It adds the words to the bottom of
+  that node's link list, ready to follow like any other link (undo removes
+  it; a label the node already has is not added twice).
+  - With a mouse, drag across the summary of the selected node. A plain
+    click still edits it.
+  - In the chat, any pointer can select.
+  - On iPad, tap the summary to edit it, then select words as usual.
 - **Follow-up questions.** Selecting a single node opens a text box under its
   summary. Ask a question (↩; ⇧↩ for a new line) and the answer streams in
   under it. The model sees the node, its path from the start, its

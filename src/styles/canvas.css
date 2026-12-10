@@ -816,3 +816,26 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 .cn-lineage-card .cn-portrait-remove, .cn-lineage-card .cn-busy { display: none !important; }
 .cn-lineage-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .cn-lineage-card.is-focus { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+
+/* ---------- selected text → link (selection-link.ts) ---------- */
+.cn-node.is-selected .cn-summary:not(.is-empty) { user-select: text; -webkit-user-select: text; cursor: text; }
+.cn-sel-link {
+  position: fixed;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px 0 7px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--fg);
+  color: var(--bg);
+  font: 600 12px var(--ui-font);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.cn-sel-link[hidden] { display: none; }
+.cn-sel-link svg { width: 14px; height: 14px; }
+.cn-sel-link:hover { background: var(--accent); }
+.cn-link.is-new .cn-link-label { background: var(--accent-soft); border-radius: 4px; transition: background 0.6s; }

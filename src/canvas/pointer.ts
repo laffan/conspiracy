@@ -36,7 +36,9 @@ type Target =
   | { t: "edge"; edgeId: string; label: boolean }
   | { t: "kind"; id: string }
   | { t: "ui" }
-  | { t: "editing" };
+  | { t: "editing" }
+  /** Text that can be selected in place (chat; a selected node's summary). */
+  | { t: "text"; id: string; field?: string };
 
 interface Mods { shift: boolean; alt: boolean; mod: boolean }
 
@@ -79,6 +81,13 @@ export function installPointer(board: Board): () => void {
     if (!el) return { t: "empty" };
     if (el.closest("[contenteditable=true], [contenteditable=plaintext-only]")) return { t: "editing" };
     if (el.closest("button, input, select, textarea, .cn-popover, .cn-ui")) return { t: "ui" };
+    // Chat text, and the summary of the only selected node, select like
+    // text, so a phrase can be made into a link (selection-link.ts).
+    const textHost = el.closest<HTMLElement>(".cn-chat-log, .cn-node.is-selected .cn-summary:not(.is-empty)");
+    if (textHost && st.selectedIds.size === 1) {
+      const id = textHost.closest<HTMLElement>(".cn-shape")?.dataset.id;
+      if (id) return { t: "text", id, field: textHost.classList.contains("cn-summary") ? "summary" : undefined };
+    }
     const edgeEl = el.closest<HTMLElement | SVGElement>("[data-edge]");
     if (edgeEl) return { t: "edge", edgeId: edgeEl.dataset.edge!, label: edgeEl.classList.contains("cn-edge-label") };
     const shapeEl = el.closest<HTMLElement>(".cn-shape");
@@ -141,6 +150,27 @@ export function installPointer(board: Board): () => void {
       }
     }
     let target = classify(e.target);
+    // Fingers and the Pencil still drag a summary's node (on iPad, tap the
+    // summary to edit it and select from there); the chat always selects.
+    if (target.t === "text" && target.field && e.pointerType !== "mouse") {
+      target = { t: "shape", id: target.id, field: target.field };
+    }
+    if (target.t === "text") {
+      if (board.editor.active) board.editor.commit();
+      // A press that selected nothing is a click: edit the summary there,
+      // as a click on a selected node's field always has.
+      if (target.field) {
+        const { id, field } = target;
+        const at = { x: e.clientX, y: e.clientY };
+        window.addEventListener("pointerup", (u) => {
+          if (Math.hypot(u.clientX - at.x, u.clientY - at.y) > 4) return;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+          board.editor.start(id, field, { caret: at });
+        }, { once: true });
+      }
+      return;
+    }
     if (target.t === "ui" || target.t === "editing") return;
     if (gesture) return;
     if (board.editor.active) board.editor.commit();

@@ -19,7 +19,7 @@ export function toast(message: string, action?: { label: string; run: () => void
   if (action) {
     el.append(h("button", { class: "cn-btn cn-btn-small", type: "button", onclick: () => { close(); action.run(); } }, action.label));
   }
-  el.append(h("button", { class: "cn-toast-close", type: "button", "aria-label": "Dismiss", onclick: close }, "×"));
+  el.append(h("button", { class: "cn-toast-close", type: "button", "aria-label": "Dismiss", title: "Dismiss", onclick: close }, "×"));
   host.append(el);
   while (host.children.length > 3) host.firstElementChild!.remove();
   timer = window.setTimeout(close, action ? ms * 1.6 : ms);

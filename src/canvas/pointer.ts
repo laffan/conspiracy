@@ -16,6 +16,7 @@ import { I } from "../ui/icons";
 import { generateId, getShapeBounds, pointInBounds } from "./utils";
 import { collectShapesInPolygon, rectPolygon } from "./selection-region";
 import { isPrimaryMod } from "../platform/env";
+import { fitChatInput } from "./node-view";
 
 const SLOP_MOUSE = 4;
 const SLOP_TOUCH = 9;
@@ -255,7 +256,8 @@ export function installPointer(board: Board): () => void {
         startConnect(g, t.id);
         return;
       case "shape": case "link": case "kind":
-        startDrag(g, t.id, e.altKey || g.mods.alt);
+        // ⌘ (or ⌥) held: the node moves on its own, its children stay.
+        startDrag(g, t.id, e.altKey || g.mods.alt || g.mods.mod || isPrimaryMod(e));
         return;
       default:
         gesture = null;
@@ -635,6 +637,19 @@ export function installPointer(board: Board): () => void {
     switch (btn.dataset.action) {
       case "fill": board.hooks.fillNode(id); return;
       case "set-ref": board.hooks.editRef(id, at); return;
+      case "open-portrait": {
+        const p = st.getNode(id)?.portrait;
+        const href = (e.altKey && p?.credit) || p?.page;
+        if (href) openLink(href, st.getNode(id)?.title);
+        return;
+      }
+      case "remove-portrait": board.hooks.removePortrait(id); return;
+      case "chat-send": {
+        const input = shapeEl!.querySelector<HTMLTextAreaElement>(".cn-chat-input");
+        if (input) sendChat(id, input);
+        return;
+      }
+      case "chat-clear": board.hooks.clearChat(id); return;
       case "open-ref": {
         const s = st.get(id);
         if (btn.dataset.href) openLink(btn.dataset.href, s?.type === "node" ? s.title : undefined);
@@ -663,13 +678,41 @@ export function installPointer(board: Board): () => void {
       case "remove-link": {
         const linkId = btn.closest<HTMLElement>(".cn-link")?.dataset.link;
         if (!linkId) return;
+        // The row is where its connections leave from: they go with it.
+        st.removeEdges(st.edges.filter((ed) => ed.fromLink === linkId).map((ed) => ed.id));
         st.patchShape<LineageNode>(id, (n) => ({ ...n, links: n.links.filter((l) => l.id !== linkId) }));
-        // Keep the connections; they now leave from the node itself.
-        for (const ed of st.edges) if (ed.fromLink === linkId) st.patchEdge(ed.id, { fromLink: undefined });
         st.recordHistory();
         return;
       }
     }
+  }
+
+  // ---------- follow-up chat box ----------
+
+  function sendChat(id: string, input: HTMLTextAreaElement): void {
+    const q = input.value.trim();
+    if (!q || input.disabled) return;
+    input.value = "";
+    fitChatInput(input);
+    board.hooks.askNode(id, q);
+  }
+
+  function onChatKey(e: KeyboardEvent): void {
+    const input = e.target instanceof HTMLTextAreaElement && e.target.classList.contains("cn-chat-input") ? e.target : null;
+    if (!input) return;
+    e.stopPropagation();
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      const id = input.closest<HTMLElement>(".cn-shape")?.dataset.id;
+      if (id) sendChat(id, input);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      input.blur();
+    }
+  }
+
+  function onChatInput(e: Event): void {
+    if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("cn-chat-input")) fitChatInput(e.target);
   }
 
   // ---------- overlay helpers ----------
@@ -702,7 +745,11 @@ export function installPointer(board: Board): () => void {
   root.addEventListener("gestureend", onGestureEnd);
   root.addEventListener("click", onClick);
   root.addEventListener("contextmenu", noMenu);
+  root.addEventListener("keydown", onChatKey);
+  root.addEventListener("input", onChatInput);
   return () => {
+    root.removeEventListener("keydown", onChatKey);
+    root.removeEventListener("input", onChatInput);
     clearLinkTimer();
     root.removeEventListener("pointerdown", onDown);
     root.removeEventListener("pointermove", onMove);

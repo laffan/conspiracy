@@ -63,6 +63,7 @@ export class SelectionToolbar {
       out.push(
         { icon: I.sparkle, title: "Fill in with AI (⌘↩ in the title)", run: () => b.hooks.fillNode(id) },
         { icon: I.branch, title: "Generate connections (⌘-click to give instructions)", run: (e) => b.hooks.expandNode(id, isPrimaryMod(e), { x: e.clientX, y: e.clientY }) },
+        { icon: I.lineage, title: "Lineage view: its ancestors and descendants in a line (⇧L)", run: () => b.lineage.open(id) },
       );
     }
     if (sel.length >= 2) {

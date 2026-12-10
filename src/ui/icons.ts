@@ -61,4 +61,7 @@ export const I = {
   reload: svg('<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>'),
   share: svg('<path d="M12 3.5v11M8 7l4-3.5L16 7"/><path d="M8.5 10.5H7a1.5 1.5 0 00-1.5 1.5v6.5A1.5 1.5 0 007 20h10a1.5 1.5 0 001.5-1.5V12a1.5 1.5 0 00-1.5-1.5h-1.5"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  arrowUp: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  chat: svg('<path d="M5.5 5h13a2 2 0 012 2v8a2 2 0 01-2 2H11l-4.5 3.5V17h-1a2 2 0 01-2-2V7a2 2 0 012-2z"/>'),
+  lineage: svg('<circle cx="4.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="2.4"/><circle cx="19.5" cy="12" r="1.8"/><path d="M6.3 12h3.3M14.4 12h3.3"/><path d="M2 6.5h20M2 17.5h20" stroke-dasharray="1.5 2.5"/>'),
 };

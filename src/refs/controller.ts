@@ -10,9 +10,11 @@ import type { LineageNode, NodeRef } from "../canvas/types";
 import { settings } from "../settings/settings";
 import { askText } from "../ui/popover";
 import { LookupFailed, doiUrl, lookupReference, parseRefInput } from "./references";
+import { findPortrait } from "./portraits";
 
 export class RefController {
   private running = new Map<string, AbortController>();
+  private portraits = new Map<string, AbortController>();
 
   constructor(private board: Board, private toast: (msg: string) => void) {}
 
@@ -24,6 +26,7 @@ export class RefController {
   /** Look up works among `ids` (all of them when `force`), using DOIs the
    *  model suggested where there are any. */
   find(ids: string[], suggested: Map<string, string> = new Map(), force = false): void {
+    this.findPortraits(ids, force);
     if (!settings.value.ai.findSources && !force) return;
     const st = this.board.state;
     for (const id of ids) {
@@ -37,6 +40,54 @@ export class RefController {
 
   cancelAll(): void {
     for (const ac of this.running.values()) ac.abort();
+    for (const ac of this.portraits.values()) ac.abort();
+  }
+
+  // ---------- portraits ----------
+
+  /** Look for a photo of each person among `ids` that has none yet. */
+  findPortraits(ids: string[], force = false): void {
+    if (!settings.value.ai.findPortraits && !force) return;
+    const st = this.board.state;
+    for (const id of ids) {
+      const n = st.getNode(id);
+      if (!n || n.kind !== "person" || !n.title.trim() || n.portrait || this.portraits.has(id)) continue;
+      if (n.portraitLookup === "none" && !force) continue;
+      void this.portrait(n);
+    }
+  }
+
+  private async portrait(n: LineageNode): Promise<void> {
+    const st = this.board.state;
+    const ac = new AbortController();
+    this.portraits.set(n.id, ac);
+    let found: LineageNode["portrait"] | null = null;
+    try {
+      found = await findPortrait(n, ac.signal);
+    } catch (e) {
+      // Unreachable or rate-limited: try again next time.
+      if (!(e instanceof LookupFailed)) console.warn("portrait lookup failed", e);
+      else console.info("[portraits]", e.message);
+      return;
+    } finally {
+      this.portraits.delete(n.id);
+    }
+    if (ac.signal.aborted) return;
+    const now = st.getNode(n.id);
+    if (!now || now.title !== n.title || now.kind !== "person" || now.portrait) return;
+    st.patchShape<LineageNode>(n.id, (x) => ({
+      ...x,
+      portrait: found ?? undefined,
+      portraitLookup: found ? undefined : "none",
+    }));
+    st.recordHistory();
+  }
+
+  /** Remove a node's photo; it is not looked up again on its own. */
+  removePortrait(id: string): void {
+    this.portraits.get(id)?.abort();
+    this.board.state.patchShape<LineageNode>(id, (x) => ({ ...x, portrait: undefined, portraitLookup: "none" }));
+    this.board.state.recordHistory();
   }
 
   private async one(n: LineageNode, suggestedDoi?: string): Promise<void> {

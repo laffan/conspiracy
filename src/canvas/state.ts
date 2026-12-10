@@ -11,7 +11,7 @@ import type {
 } from "./types";
 import { isBox } from "./types";
 import { UndoManager, type Checkpoint } from "./undo";
-import { boundsContain, getShapeBounds, moveShape } from "./utils";
+import { boundsContain, generateId, getShapeBounds, moveShape } from "./utils";
 import { collectShapesInPolygon } from "./selection-region";
 import { makeRoom } from "./make-room";
 
@@ -45,6 +45,8 @@ export class BoardState extends EventTarget {
   busyLinks = new Set<string>();
   /** Nodes whose DOI / PDF is being looked up. */
   refPending = new Set<string>();
+  /** Answers being streamed into node chats ("" until the first words). */
+  chatStreams = new Map<string, string>();
   /** Node kinds the outline's filter has switched off: faded on the canvas. */
   fadedKinds = new Set<string>();
 
@@ -87,7 +89,8 @@ export class BoardState extends EventTarget {
 
   load(doc: { shapes: Shape[]; edges: Edge[]; layers?: Layer[]; camera?: Camera }): void {
     this.shapes = doc.shapes.slice();
-    this.edges = doc.edges.slice();
+    this.edges = [];
+    this.edges = this.linkEdges(doc.edges);
     this.layers = doc.layers && doc.layers.length ? doc.layers.slice() : [{ ...DEFAULT_LAYER }];
     this.activeLayerId = this.layers[this.layers.length - 1].id;
     if (doc.camera) this.camera = { ...doc.camera };
@@ -96,6 +99,7 @@ export class BoardState extends EventTarget {
     this.busyNodes.clear();
     this.busyLinks.clear();
     this.refPending.clear();
+    this.chatStreams.clear();
     this.undoManager.init(this.checkpoint());
     for (const k of ["layers", "activeLayerId", "shapes", "edges", "selectedIds", "camera", "busy", "history"]) this.notify(k);
   }
@@ -187,7 +191,10 @@ export class BoardState extends EventTarget {
       .map((s) => (s.parentId && gone.has(s.parentId) ? { ...s, parentId: undefined } : s));
     const edgesBefore = this.edges.length;
     this.edges = this.edges.filter((e) => !gone.has(e.from) && !gone.has(e.to));
-    if (this.edges.length !== edgesBefore) this.notify("edges");
+    if (this.edges.length !== edgesBefore) {
+      this.pruneAutoLinks();
+      this.notify("edges");
+    }
     const sel = [...this.selectedIds].filter((id) => !gone.has(id));
     if (sel.length !== this.selectedIds.size) this.setSelection(sel);
     for (const id of gone) { this.busyNodes.delete(id); }
@@ -216,19 +223,71 @@ export class BoardState extends EventTarget {
     const fresh = list.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to
       && !this.edges.some((x) => x.from === e.from && x.to === e.to && (x.fromLink ?? "") === (e.fromLink ?? "")));
     if (fresh.length === 0) return;
-    this.edges = [...this.edges, ...fresh];
+    this.edges = [...this.edges, ...this.linkEdges(fresh)];
     this.notify("edges");
   }
 
   patchEdge(id: string, patch: Partial<Edge>): void {
-    this.edges = this.edges.map((e) => (e.id === id ? { ...e, ...patch } : e));
+    this.edges = this.edges.map((e) => (e.id === id ? this.linkEdges([{ ...e, ...patch }])[0] : e));
+    this.pruneAutoLinks();
     this.notify("edges");
+  }
+
+  /** Every connection leaves from a row in its node's link list. An edge
+   *  without a link of its own node gets a fresh auto row; auto rows sit
+   *  together above the node's other links. */
+  private linkEdges(list: Edge[]): Edge[] {
+    const ownLinks = new Map<string, Set<string>>();
+    const linksOf = (nodeId: string): Set<string> => {
+      let set = ownLinks.get(nodeId);
+      if (!set) {
+        const n = this.get(nodeId);
+        set = new Set(n?.type === "node" ? n.links.map((l) => l.id) : []);
+        ownLinks.set(nodeId, set);
+      }
+      return set;
+    };
+    const added = new Map<string, string[]>();
+    const out = list.map((e) => {
+      const from = this.get(e.from);
+      if (from?.type !== "node") return e;
+      if (e.fromLink && linksOf(e.from).has(e.fromLink)) return e;
+      const linkId = generateId("l");
+      linksOf(e.from).add(linkId);
+      added.set(e.from, [...(added.get(e.from) ?? []), linkId]);
+      return { ...e, fromLink: linkId };
+    });
+    if (added.size) {
+      this.shapes = this.shapes.map((s) => {
+        const ids = s.type === "node" ? added.get(s.id) : undefined;
+        if (!ids || s.type !== "node") return s;
+        const at = s.links.filter((l) => l.auto).length;
+        const rows = ids.map((id) => ({ id, label: "", auto: true, expanded: true }));
+        return { ...s, links: [...s.links.slice(0, at), ...rows, ...s.links.slice(at)] };
+      });
+      this.notify("shapes");
+    }
+    return out;
+  }
+
+  /** Drop auto link rows (still unlabelled) whose connections are gone. */
+  private pruneAutoLinks(): void {
+    const used = new Set<string>();
+    for (const e of this.edges) if (e.fromLink) used.add(e.fromLink);
+    let changed = false;
+    this.shapes = this.shapes.map((s) => {
+      if (s.type !== "node" || !s.links.some((l) => l.auto && !l.label && !used.has(l.id))) return s;
+      changed = true;
+      return { ...s, links: s.links.filter((l) => !(l.auto && !l.label && !used.has(l.id))) };
+    });
+    if (changed) this.notify("shapes");
   }
 
   removeEdges(ids: Iterable<string>): void {
     const gone = new Set(ids);
     const before = this.edges.length;
     this.edges = this.edges.filter((e) => !gone.has(e.id));
+    if (this.edges.length !== before) this.pruneAutoLinks();
     if (this.selectedEdgeId && gone.has(this.selectedEdgeId)) {
       this.selectedEdgeId = null;
       this.notify("selectedIds");
@@ -320,6 +379,11 @@ export class BoardState extends EventTarget {
 
   isFaded(s: Shape | undefined): boolean {
     return !!s && s.type === "node" && this.fadedKinds.size > 0 && this.fadedKinds.has(s.kind || "other");
+  }
+
+  setChatStream(id: string, text: string | null): void {
+    if (text == null) this.chatStreams.delete(id); else this.chatStreams.set(id, text);
+    this.notify("busy");
   }
 
   setRefPending(id: string, on: boolean): void {

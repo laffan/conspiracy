@@ -269,9 +269,15 @@ export class FieldEditor {
     } else if (field.startsWith("link:")) {
       const linkId = field.slice(5);
       const label = oneLine(raw);
+      const link = n.links.find((l) => l.id === linkId);
       if (!label) {
-        st.patchShape<LineageNode>(n.id, (x) => ({ ...x, links: x.links.filter((l) => l.id !== linkId) }));
-        for (const e of st.edges) if (e.fromLink === linkId) st.patchEdge(e.id, { fromLink: undefined });
+        // An unlabelled row that carries connections reads as their targets;
+        // clearing its label keeps it. An empty row with nothing goes.
+        if (!st.edges.some((e) => e.fromLink === linkId)) {
+          st.patchShape<LineageNode>(n.id, (x) => ({ ...x, links: x.links.filter((l) => l.id !== linkId) }));
+        } else if (link?.label) {
+          st.patchShape<LineageNode>(n.id, (x) => ({ ...x, links: x.links.map((l) => (l.id === linkId ? { ...l, label: "" } : l)) }));
+        }
       } else {
         st.patchShape<LineageNode>(n.id, (x) => ({
           ...x, links: x.links.map((l) => (l.id === linkId && l.label !== label ? { ...l, label } : l)),

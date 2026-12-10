@@ -5,7 +5,7 @@
 import type { BoardState } from "./state";
 import type { BoxShape } from "./types";
 import { isBox } from "./types";
-import { createShapeElement, updateShapeElement } from "./node-view";
+import { createShapeElement, fitChatInput, updateShapeElement } from "./node-view";
 import { emitMeasuredSizesChanged, forgetMeasuredSize, setMeasuredSize } from "./utils";
 
 /** nodeId → offsets (from the node's top) of its link dots and title row. */
@@ -45,12 +45,27 @@ export class NodeLayer {
     return this.els.get(id)?.el;
   }
 
+  /** Put a question back into a node's chat box (its request failed). */
+  restoreChatDraft(id: string, text: string): void {
+    const input = this.element(id)?.querySelector<HTMLTextAreaElement>(".cn-chat-input");
+    if (!input || input.value.trim()) return;
+    input.value = text;
+    fitChatInput(input);
+  }
+
   /** Reconcile DOM with state. Cheap when nothing changed: shapes are
    *  immutable, so an untouched shape is the same object as last time. */
   sync(force = false): void {
     const st = this.state;
     const linked = new Set<string>();
-    for (const e of st.edges) if (e.fromLink) linked.add(e.fromLink);
+    const targets = new Map<string, string>();
+    for (const e of st.edges) {
+      if (!e.fromLink) continue;
+      linked.add(e.fromLink);
+      const t = st.getNode(e.to)?.title || "Untitled";
+      const prev = targets.get(e.fromLink);
+      targets.set(e.fromLink, prev ? `${prev}, ${t}` : t);
+    }
     const seen = new Set<string>();
     let order = 0;
     for (const s of st.shapes) {
@@ -74,6 +89,9 @@ export class NodeLayer {
         faded: st.isFaded(s),
         editing: editingField,
         linkedLinks: linked,
+        linkTargets: targets,
+        chatOpen: st.selectedIds.size === 1 && st.selectedIds.has(s.id) && s.type === "node",
+        chatStream: st.chatStreams.get(s.id),
       });
       if (rec.shape !== s) this.toMeasure.add(s.id);
       rec.shape = s;

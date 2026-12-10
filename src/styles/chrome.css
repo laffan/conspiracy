@@ -548,3 +548,21 @@
 .cn-browser-placeholder p { margin: 0; }
 .cn-browser-error { max-width: 520px; font-size: 0.9em; overflow-wrap: anywhere; }
 .cn-browser-placeholder .cn-btn { margin-top: 8px; }
+
+/* ---------- hover tooltips (ui/tooltip.ts) ---------- */
+.cn-tooltip {
+  position: fixed;
+  z-index: 10000;
+  max-width: 280px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 92%, var(--bg));
+  color: var(--bg);
+  font: 500 12px/1.35 var(--ui-font, Inter, system-ui, sans-serif);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 80ms ease;
+  white-space: normal;
+}
+.cn-tooltip.is-visible { opacity: 1; visibility: visible; }

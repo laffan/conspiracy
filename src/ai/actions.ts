@@ -22,12 +22,12 @@ import { DEFAULT_NODE_WIDTH } from "../canvas/types";
 import { boxSize, generateId, getShapeBounds, unionBounds } from "../canvas/utils";
 import { placeColumn } from "../canvas/layout";
 import { settings } from "../settings/settings";
-import { completeJSON, hasKey, providerLabel, toAIError } from "./providers";
+import { completeJSON, hasKey, providerLabel, streamText, toAIError } from "./providers";
 import {
   EXPANSION_SCHEMA, FILL_SCHEMA, GRAPH_SCHEMA, LABEL_SCHEMA,
   cleanLabel, sanitizeExpansion, sanitizeFill, sanitizeGraph, type ConnectionDraft, type NodeDraft,
 } from "./schema";
-import { SYSTEM, expansionPrompt, fillPrompt, graphPrompt, labelPrompt } from "./prompts";
+import { SYSTEM, chatSystem, expansionPrompt, fillPrompt, graphPrompt, labelPrompt } from "./prompts";
 import { askText } from "../ui/popover";
 import type { RefController } from "../refs/controller";
 
@@ -42,7 +42,7 @@ export interface AIHost {
   onBusyChange(busy: boolean): void;
 }
 
-const MAX_TOKENS = { graph: 32000, expand: 16000, fill: 8000, label: 4000 };
+const MAX_TOKENS = { graph: 32000, expand: 16000, fill: 8000, label: 4000, chat: 8000 };
 
 export class AIController {
   private jobs = new Map<number, AbortController>();
@@ -184,7 +184,11 @@ export class AIController {
     const link = node?.links.find((l) => l.id === linkId);
     if (!node || !link || st.busyLinks.has(linkId)) return;
     if (!link.label.trim()) {
-      this.board.editor.start(nodeId, `link:${linkId}`);
+      // An unlabelled row that already carries a connection reads as its
+      // target: clicking it goes there. An empty new row asks for a label.
+      const target = st.edges.find((e) => e.fromLink === linkId)?.to;
+      if (target) this.board.focusShape(target);
+      else this.board.editor.start(nodeId, `link:${linkId}`);
       return;
     }
     if (!this.ready()) return;
@@ -306,6 +310,63 @@ export class AIController {
   }
 
   // ---------- fill ----------
+
+  // ---------- follow-up chat ----------
+
+  /** A question typed under a node's summary. The question is kept on the
+   *  node at once; the answer streams in under it. */
+  async ask(nodeId: string, question: string): Promise<void> {
+    const st = this.board.state;
+    const q = question.trim();
+    const node = st.getNode(nodeId);
+    if (!node || !q || st.chatStreams.has(nodeId) || !this.ready()) return;
+    st.patchShape<LineageNode>(nodeId, (n) => ({ ...n, chat: [...(n.chat ?? []), { role: "user", text: q }] }));
+    st.recordHistory();
+    st.setChatStream(nodeId, "");
+    let pending: string | null = null;
+    let frame = 0;
+    const answer = await this.run((signal) => {
+      const now = st.getNode(nodeId)!;
+      return streamText(settings.value.ai, {
+        system: chatSystem(st, now, this.host.subject()),
+        messages: (now.chat ?? []).map((m) => ({ role: m.role, text: m.text })),
+        maxTokens: MAX_TOKENS.chat,
+        signal,
+        onText: (soFar) => {
+          // One repaint per frame however fast the words come.
+          pending = soFar;
+          if (!frame) frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (pending != null && st.chatStreams.has(nodeId)) st.setChatStream(nodeId, pending);
+          });
+        },
+      });
+    });
+    if (frame) cancelAnimationFrame(frame);
+    st.setChatStream(nodeId, null);
+    const now = st.getNode(nodeId);
+    if (!now) return;
+    if (answer == null) {
+      // Failed or stopped: the question goes back into the box to retry.
+      const chat = now.chat ?? [];
+      const last = chat[chat.length - 1];
+      if (last?.role === "user" && last.text === q) {
+        st.patchShape<LineageNode>(nodeId, (n) => ({ ...n, chat: chat.slice(0, -1).length ? chat.slice(0, -1) : undefined }));
+        st.recordHistory();
+        this.board.nodes.restoreChatDraft(nodeId, q);
+      }
+      return;
+    }
+    st.patchShape<LineageNode>(nodeId, (n) => ({ ...n, chat: [...(n.chat ?? []), { role: "assistant", text: answer.trim() }] }));
+    st.recordHistory();
+  }
+
+  clearChat(nodeId: string): void {
+    const st = this.board.state;
+    if (st.chatStreams.has(nodeId)) return;
+    st.patchShape<LineageNode>(nodeId, (n) => ({ ...n, chat: undefined }));
+    st.recordHistory();
+  }
 
   async fillNode(nodeId: string): Promise<void> {
     const b = this.board;

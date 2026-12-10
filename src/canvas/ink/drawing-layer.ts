@@ -242,7 +242,10 @@ export function createDrawingLayer({
     getDpr: currentDpr,
     brushUrl,
     blitCanvas: blitHelper,
-    // The pen held still promotes its stroke into a lasso.
+    // Writing and selecting are separate actions (Conspiracy delta C2):
+    // no hold-to-lasso for the pen, no hold-to-select for a finger or a
+    // resting palm. The Lasso sub-tool (L) and the Select tool select.
+    selectGestures: false,
     onLongPress: region.onPenLongPress,
     // A brush PNG landed: the toolbar's previews redraw with it.
     onBrushAtlasLoaded: () => { for (const fn of atlasListeners) fn(); },
@@ -391,6 +394,17 @@ export function createDrawingLayer({
   // promotes the burst into a pan — forwarded up to the notebook so
   // state.camera picks up the motion.
   let inputEnabled = false;
+  // A pen (or mouse) press while something is selected lets go of the
+  // selection and writes at once, as zotero-helper's notepad does; the
+  // selection never rides along with the next stroke. Capture phase, so
+  // this runs before the stroke engine's own pointerdown.
+  svg.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" || state.selectedIds.size === 0) return;
+    const sub = state.drawingSubTool;
+    if (sub !== "draw" && sub !== "erase") return;
+    state.selectedIds = new Set();
+    state.notify("selectedIds");
+  }, true);
   createGestures({
     getRect: () => svg.getBoundingClientRect(),
     // Only while drawing: elsewhere the canvas handles touch (pointer.ts).

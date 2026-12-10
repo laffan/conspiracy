@@ -22,6 +22,8 @@ export interface AISettings {
   expandCount: number;
   /** Look up DOIs and open-access PDFs for works (Crossref, OpenAlex). */
   findSources: boolean;
+  /** Look up photos of people on Wikipedia. */
+  findPortraits: boolean;
   /** Optional free OpenAlex API key (enables its title search). */
   openalexKey: string;
 }
@@ -68,6 +70,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxDepth: 5,
     expandCount: 3,
     findSources: true,
+    findPortraits: true,
     openalexKey: "",
   },
 };

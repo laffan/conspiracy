@@ -26,10 +26,10 @@ export class Sidebar {
     newBtn.innerHTML = I.plus;
     newBtn.addEventListener("click", () => { void projects.create(); });
     this.list = h("div", { class: "cn-projects" });
-    const importBtn = h("button", { class: "cn-btn cn-btn-ghost", type: "button" });
+    const importBtn = h("button", { class: "cn-btn cn-btn-ghost", type: "button", title: "Import a project file" });
     importBtn.innerHTML = `${I.upload}<span>Import…</span>`;
     importBtn.addEventListener("click", () => { void this.importProject(); });
-    const settingsBtn = h("button", { class: "cn-btn cn-btn-ghost", type: "button" });
+    const settingsBtn = h("button", { class: "cn-btn cn-btn-ghost", type: "button", title: "Settings: appearance and AI" });
     settingsBtn.innerHTML = `${I.settings}<span>Settings</span>`;
     settingsBtn.addEventListener("click", () => host.openSettings());
     this.el = h("aside", { class: "cn-sidebar cn-ui", "aria-label": "Projects" },

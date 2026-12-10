@@ -25,6 +25,13 @@ outline, flowchart navigation) is ported from the Notebook in
   - ⌘-clicking asks for instructions first.
   - Clicking the link's dot expands it at once.
   - Double-clicking the label edits it.
+  - Every connection leaving a node leaves from a row in this list. A
+    connection made without a link (the initial graph's own connections, or
+    one drawn from the node's edge dot) gets a row of its own at the top of
+    the list. Until you give the row a label it shows the title of the node
+    it leads to, and clicking it goes to that node. Removing a row (× on
+    hover) removes the connections that leave from it; undo brings them
+    back.
 - **Edges.** Drag from any dot to connect two nodes. Drop on an empty spot to
   create a new node there. A node can have any number of incoming and
   outgoing connections, and every connection has a dot where it leaves and
@@ -61,6 +68,36 @@ outline, flowchart navigation) is ported from the Notebook in
     Where the web view has no Web Share API, the address is copied instead.
   - The web version opens links in a new tab: most sites refuse to be shown
     inside another page.
+- **Photos of people.** Person nodes get a photo beside the title and
+  summary: the lead image of the person's English Wikipedia article.
+  - Only freely licensed images are used, the ones Wikipedia's
+    `pageimages` returns by default.
+  - A photo is used only when Wikidata says the article is about a human and
+    their birth and death years fit the node's date. A namesake, a crater or
+    a book is skipped, and a node gets no photo rather than a doubtful one.
+  - Clicking the photo opens the article; ⌥-click opens the image's page
+    with its author and licence. × (hover, node selected) removes it, and it
+    is not looked up again. Changing a node's kind to Person looks one up.
+- **Follow-up questions.** Selecting a single node opens a text box under its
+  summary. Ask a question (↩; ⇧↩ for a new line) and the answer streams in
+  under it. The model sees the node, its path from the start, its
+  connections and the other titles on the map. The conversation is saved
+  with the node. It collapses when the node is deselected, and a chat icon
+  on the node's top-right corner marks that it has one. The bin button
+  clears it. If a request fails or is stopped, the question goes back into
+  the box.
+- **Lineage view.** With one node selected, the lineage button in the
+  selection toolbar (or ⇧L) lays out its ancestors and descendants in a
+  single horizontal line, over the faded canvas. Ancestors are on the left
+  and descendants on the right, one column per generation.
+  - Drag, scroll or swipe sideways to move along it.
+  - Click a node to follow its lineage instead.
+  - Double-click a node to close the view and go to it on the canvas.
+  - Esc or × closes it.
+
+  Nothing on the canvas moves.
+- **Tooltips.** Every button shows what it does on hover, with a mouse,
+  trackpad or hovering Pencil.
 - **Manual nodes.** With the Node tool (N), click to place a node and type a
   title. Then fill in the rest yourself, or press **Fill** (⌘↩ in the title)
   to have the AI complete only the empty fields.
@@ -75,9 +112,12 @@ outline, flowchart navigation) is ported from the Notebook in
     its contents when moved.
   - The pen (P) draws ink. Ink drawn in the automatic colour flips between
     dark and light with the appearance.
+  - The pen only writes. Holding it still never turns a stroke into a
+    selection, and putting it down clears any selection so it writes at
+    once. To select ink, use the lasso (L) or the Select tool.
 - **Flowchart behaviour.**
-  - Dragging a node carries the descendants that hang only from it; hold ⌥ to
-    move it alone.
+  - Dragging a node carries the descendants that hang only from it; hold ⌘
+    (or ⌥) to move it alone.
   - Nodes make room on drop. Each node the dropped one lands on moves away
     from it: down or up when the two overlap one above the other, right or
     left when side by side. A node pushed onto another pushes that one the
@@ -119,6 +159,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | ↩ | Edit the selected node's title or the selected edge's label |
 | Arrow keys | Nudge (⇧ for 10px) |
 | ⇧T | Tidy the selected lineage, or everything |
+| ⇧L | Lineage view of the selected node |
 | 1 / 2 | Fit all / fit selection |
 | ⌘= ⌘- ⌘0 | Zoom in / out / 100% |
 | ⌘\\ | Projects sidebar |
@@ -143,6 +184,7 @@ outline, flowchart navigation) is ported from the Notebook in
     [OpenAlex API key](https://openalex.org). DOI lookups work without the
     key; with it, works Crossref has no record of are also searched by title
     in OpenAlex.
+  - photos: turn the Wikipedia photo lookup for people on or off.
 
 The initial graph is limited to **25 nodes** and **5 levels** by default. The
 model chooses the shape within those limits: one wide level, a long chain, or
@@ -170,6 +212,14 @@ Source lookups send a work's title, authors and year (or a DOI) to
 Crossref answers from its public pool, which allows one search per second.
 Lookups are queued at that rate and retried when rate-limited. A lookup that
 fails is not recorded as "nothing found", so it can be retried later.
+
+Photo lookups send a person's name to `en.wikipedia.org` and the matching
+article's Wikidata ids to `www.wikidata.org`, at most one request every
+300ms. The app sends a User-Agent naming the app. The images themselves
+load from `upload.wikimedia.org` when a node is shown.
+
+Follow-up questions go to the same AI provider as everything else, with the
+node's context described above.
 
 Projects can be exported to and imported from `.json` files from the sidebar.
 
@@ -228,8 +278,10 @@ npm run build:ios
   - hiding the status bar and home indicator
   - hardware-keyboard focus
   - ⌘Z / ⇧⌘Z, which iPadOS would otherwise send to its Edit menu
-- **Pencil input:** in the iPad app only the Pencil draws; fingers pan, pinch
-  and select.
+- **Pencil input:** in the iPad app only the Pencil draws. Fingers pan and
+  pinch, and a finger tap clears the selection. Selecting ink is the lasso's
+  job (L): neither a still Pencil nor a still finger starts a selection any
+  more.
 - **Touch gestures:**
   - Outside pen mode, two-finger pan and pinch are handled by the canvas's
     pointer code (`src/canvas/pointer.ts`). In pen mode they are handled by
@@ -273,11 +325,13 @@ The build uses relative asset paths, so it works from
 index.html               entry for both targets
 src/main.ts              wiring: board, AI, sidebar, settings, toolbar
 src/canvas/              board, nodes, edges, pointer/keyboard/clipboard,
-                         outline, minimap, layout; ink/ is Hush's ink engine
+                         outline, minimap, layout, lineage view; ink/ is
+                         Hush's ink engine
 src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, actions
-src/refs/                DOI / PDF lookup (Crossref, OpenAlex) and the Source button
+src/refs/                DOI / PDF lookup (Crossref, OpenAlex), the Source button, and
+                         photos of people (Wikipedia, Wikidata)
 src/ui/                  sidebar, settings modal, toolbar, subject bar, popovers,
-                         in-app browser
+                         in-app browser, tooltips
 src/platform/            Tauri vs web: storage, files, HTTP, clipboard, Pencil, ⌘Z bridge
 src-tauri/               Tauri 2 shell (src/browser.rs: in-app browser),
                          tauri-plugin-pencil, tauri-plugin-browser-view

@@ -134,6 +134,8 @@ export class SettingsModal {
       h("h3", null, "Sources"),
       field("Find DOIs and PDFs", this.toggle(() => a().findSources, (v) => set({ findSources: v })),
         "For works the AI adds: a DOI the model suggests is kept only if Crossref confirms it, otherwise Crossref is searched by title, author and year. An open-access PDF is then looked up in OpenAlex. Nothing is shown that these services didn't confirm."),
+      field("Find photos of people", this.toggle(() => a().findPortraits, (v) => set({ findPortraits: v })),
+        "For people: the lead image of their English Wikipedia article (freely licensed images only), used when Wikidata confirms the article is about a person whose lifetime fits the node's date."),
       field("OpenAlex API key", this.secret(() => a().openalexKey, (v) => set({ openalexKey: v }), "optional"),
         "Optional and free (openalex.org). DOI lookups work without it; with it, works Crossref has no record of are also searched in OpenAlex."),
     ];

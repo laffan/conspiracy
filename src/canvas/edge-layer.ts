@@ -8,7 +8,7 @@ import type { BoardState } from "./state";
 import type { Edge, Point } from "./types";
 import { getShapeBounds } from "./utils";
 import { bezier, dotD, boxToBox, dotToBox, offsetEnd, pathD, type EdgeGeometry } from "./edge-geometry";
-import { linkAnchorY, titleAnchorY } from "./node-layer";
+import { linkAnchorY, restingMetrics, titleAnchorY } from "./node-layer";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HALF = 50000;
@@ -61,7 +61,12 @@ export class EdgeLayer {
   private compute(e: Edge): EdgeGeometry | null {
     const from = this.state.get(e.from), to = this.state.get(e.to);
     if (!from || !to || from.type === "draw" || to.type === "draw") return null;
+    // A node is entered level with its middle at rest, which the layout
+    // puts level with the row the connection leaves from: an open chat
+    // or toolbar below it doesn't bend the line.
     const tb = getShapeBounds(to);
+    const rest = to.type === "node" ? restingMetrics(to.id) : undefined;
+    if (rest) tb.maxY = Math.min(tb.maxY, tb.minY + rest.h);
     if (e.fromLink) {
       const p = this.sourcePoint(e.from, e.fromLink);
       if (p) return dotToBox(p, tb);

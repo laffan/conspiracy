@@ -1,6 +1,11 @@
 // Keeps one DOM element per box shape in step with `state.shapes`, and
 // measures them: sizes feed bounds / edges / layout / the minimap, and the
 // vertical offset of each link's dot is where edges from that link leave.
+//
+// A node is also measured as it looks at rest: a selected node opens its
+// chat and actions, a busy one a status line, and the layout must not
+// move it for that. A node that is showing any of these is measured
+// through a hidden copy without them.
 
 import type { BoardState } from "./state";
 import type { BoxShape } from "./types";
@@ -18,6 +23,46 @@ export function titleAnchorY(nodeId: string): number | undefined {
   return anchors.get(nodeId)?.title;
 }
 
+/** A node at rest (not selected, busy or being edited): its size, the
+ *  middle of its title row, and the top and height of each link row,
+ *  all from its top. */
+export interface RestingMetrics {
+  w: number;
+  h: number;
+  title: number;
+  rows: Map<string, { top: number; h: number }>;
+}
+const resting = new Map<string, RestingMetrics>();
+
+export function restingMetrics(nodeId: string): RestingMetrics | undefined {
+  return resting.get(nodeId);
+}
+
+/** Classes that show something only while a node is selected, busy or
+ *  being edited. */
+const PASSING = ["is-selected", "is-busy", "is-chat-open", "is-chat-busy", "is-editing", "is-connect-target", "is-outline-hover", "is-lifted"];
+
+function readMetrics(el: HTMLElement): RestingMetrics {
+  const rows = new Map<string, { top: number; h: number }>();
+  for (const dot of Array.from(el.querySelectorAll<HTMLElement>(".cn-dot"))) {
+    const row = dot.parentElement as HTMLElement;
+    rows.set(dot.dataset.link!, { top: row.offsetTop, h: row.offsetHeight });
+  }
+  const title = el.querySelector<HTMLElement>(".cn-title");
+  const t = title ? title.offsetTop + Math.min(title.offsetHeight, 22) / 2 : 16;
+  return { w: el.offsetWidth, h: el.offsetHeight, title: t, rows };
+}
+
+function sameResting(a: RestingMetrics | undefined, b: RestingMetrics): boolean {
+  if (!a || Math.abs(a.w - b.w) > 0.5 || Math.abs(a.h - b.h) > 0.5 || Math.abs(a.title - b.title) > 0.5) return false;
+  if (a.rows.size !== b.rows.size) return false;
+  for (const [k, v] of a.rows) {
+    const w = b.rows.get(k);
+    if (!w || Math.abs(w.top - v.top) > 0.5 || Math.abs(w.h - v.h) > 0.5) return false;
+  }
+  return true;
+}
+
 export interface EditingRef { id: string; field: string }
 
 export class NodeLayer {
@@ -26,6 +71,8 @@ export class NodeLayer {
   private observer: ResizeObserver;
   private measureQueued = false;
   private toMeasure = new Set<string>();
+  /** Resting metrics read through a copy, and what they were read for. */
+  private copies = new Map<string, { shape: BoxShape; key: string; m: RestingMetrics }>();
   editing: EditingRef | null = null;
 
   constructor(parent: HTMLElement, private state: BoardState) {
@@ -106,6 +153,8 @@ export class NodeLayer {
       this.els.delete(id);
       forgetMeasuredSize(id);
       anchors.delete(id);
+      resting.delete(id);
+      this.copies.delete(id);
     }
     if (force || this.toMeasure.size) this.queueMeasure();
   }
@@ -140,10 +189,55 @@ export class NodeLayer {
         const prev = anchors.get(id);
         if (!prev || prev.title !== t || !sameMap(prev.links, links)) changed = true;
         anchors.set(id, { title: t, links });
+        const r = this.measureResting(id, rec.el, rec.shape);
+        if (!sameResting(resting.get(id), r)) changed = true;
+        resting.set(id, r);
       }
     }
     if (!ids) this.toMeasure.clear();
     if (changed) emitMeasuredSizesChanged();
+  }
+
+  private measureResting(id: string, el: HTMLElement, shape: BoxShape): RestingMetrics {
+    const passing = PASSING.some((c) => el.classList.contains(c)) || el.querySelector(".is-editing") != null;
+    if (!passing) {
+      this.copies.delete(id);
+      return readMetrics(el);
+    }
+    // What the copy depends on besides the shape: its width, its sources
+    // and photo, and the titles shown on unlabelled link rows.
+    const key = [
+      el.offsetWidth,
+      el.querySelector<HTMLElement>(".cn-refs")?.dataset.key ?? "",
+      el.querySelector<HTMLElement>(".cn-portrait")?.dataset.key ?? "",
+      el.querySelector(".cn-links")?.textContent ?? "",
+      el.classList.contains("has-portrait"),
+    ].join("|");
+    const cached = this.copies.get(id);
+    if (cached && cached.shape === shape && cached.key === key) return cached.m;
+    const copy = el.cloneNode(false) as HTMLElement;
+    // The chat is closed at rest: leave it out of the copy altogether.
+    for (const child of Array.from(el.children)) {
+      if (!child.classList.contains("cn-chat")) copy.append(child.cloneNode(true));
+    }
+    copy.classList.remove(...PASSING, ...Array.from(el.classList).filter((c) => c.startsWith("is-editing")));
+    for (const f of Array.from(copy.querySelectorAll(".is-editing"))) f.classList.remove("is-editing");
+    copy.removeAttribute("data-id");
+    copy.style.visibility = "hidden";
+    copy.style.pointerEvents = "none";
+    // Images keep the size they have (a copy may not have decoded yet).
+    const from = el.querySelectorAll("img"), to = copy.querySelectorAll("img");
+    to.forEach((img, i) => {
+      const o = from[i];
+      if (!o) return;
+      img.style.width = `${o.offsetWidth}px`;
+      img.style.height = `${o.offsetHeight}px`;
+    });
+    this.root.append(copy);
+    const m = readMetrics(copy);
+    copy.remove();
+    this.copies.set(id, { shape, key, m });
+    return m;
   }
 
   destroy(): void {

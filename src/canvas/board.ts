@@ -10,13 +10,14 @@
 
 import type { BoardState } from "./state";
 import type { AreaShape, Bounds, Camera, DrawingSlot, LineageNode, NoteShape, Point, Shape } from "./types";
-import { DEFAULT_NODE_WIDTH, isBox } from "./types";
+import { DEFAULT_NODE_WIDTH } from "./types";
 import type { CanvasTheme } from "./themes";
 import { NodeLayer } from "./node-layer";
 import { EdgeLayer } from "./edge-layer";
-import { layeredLayout, placeColumn } from "./layout";
+import { Arranger } from "./arranger";
+import { applySlot, siblingSlots, type Slots } from "./siblings";
 import {
-  alignDeltas, boxSize, distributeDeltas, generateId, getShapeBounds, moveShape,
+  alignDeltas, distributeDeltas, generateId, getShapeBounds, moveShape,
   onMeasuredSizesChanged, screenToCanvas, unionBounds, type AlignDirection,
 } from "./utils";
 import { createDrawingLayer, type DrawingLayer } from "./ink/drawing-layer";
@@ -60,6 +61,9 @@ export class Board {
   readonly edges: EdgeLayer;
   readonly editor: FieldEditor;
   readonly lineage: LineageView;
+  /** Places the lineage nodes (arranger.ts). */
+  readonly arranger: Arranger;
+  private cancellers = new Set<() => boolean>();
   /** What a wheel / two-finger swipe does (Settings → Appearance). */
   wheelMode: "zoom" | "pan" = "zoom";
   ink: DrawingLayer | null = null;
@@ -94,6 +98,7 @@ export class Board {
     this.nodes = new NodeLayer(this.world, state);
     this.editor = new FieldEditor(this);
     this.lineage = new LineageView(this);
+    this.arranger = new Arranger(this);
 
     this.cleanup.push(state.onChange((keys) => {
       if (keys.includes("tool") || keys.includes("drawingSubTool")) this.applyTool();
@@ -324,13 +329,17 @@ export class Board {
 
   // ---------- creation ----------
 
-  addNode(at: Point, patch: Partial<LineageNode> = {}, edit = true): LineageNode {
+  /** A new node at `at`. On its own (`standalone`) it starts a map there
+   *  and other maps make room; a caller about to connect it passes false,
+   *  and the layout places it once it is connected. */
+  addNode(at: Point, patch: Partial<LineageNode> = {}, edit = true, standalone = true): LineageNode {
     const node: LineageNode = {
       id: generateId("n"), type: "node",
       position: { x: at.x, y: at.y }, width: DEFAULT_NODE_WIDTH,
       title: "", summary: "", links: [], ...patch,
     };
     this.state.addShapes([node], { select: true });
+    if (standalone) this.arranger.run({ pinned: [node.id] });
     this.state.recordHistory();
     if (edit) this.nodes.sync(), this.editor.start(node.id, "title");
     return node;
@@ -371,83 +380,84 @@ export class Board {
     st.recordHistory();
   }
 
+  /** The selected shapes that can be put anywhere: everything but nodes
+   *  the layout places (maps move by their roots). */
+  freeSelection(): Shape[] {
+    return this.state.selectedShapes().filter((s) => s.type !== "node" || !this.arranger.isPlaced(s.id));
+  }
+
   align(dir: AlignDirection): void {
-    this.applyDeltas(alignDeltas(this.state.selectedShapes(), dir));
+    this.applyDeltas(alignDeltas(this.freeSelection(), dir));
   }
 
   distribute(axis: "horizontal" | "vertical"): void {
-    this.applyDeltas(distributeDeltas(this.state.selectedShapes(), axis));
+    this.applyDeltas(distributeDeltas(this.freeSelection(), axis));
   }
 
   private applyDeltas(d: Map<string, Point>): void {
     if (d.size === 0) return;
-    // An area carries its contents with it.
-    const expanded = new Map(d);
-    for (const s of this.state.shapes) {
-      if (s.type !== "area" || !d.has(s.id)) continue;
-      const delta = d.get(s.id)!;
-      for (const id of this.state.dragSet([s.id], true)) if (!expanded.has(id)) expanded.set(id, delta);
+    // An area carries its contents with it, a root its map.
+    const expanded = new Map<string, Point>();
+    for (const [id, delta] of d) {
+      for (const m of this.arranger.freeMoveSet([id])) if (!expanded.has(m)) expanded.set(m, delta);
     }
     this.state.patchShapes((s) => {
       const delta = expanded.get(s.id);
       return delta ? moveShape(s, delta.x, delta.y) : s;
     });
+    this.arranger.run({ pinned: [...d.keys()] });
     this.state.recordHistory();
   }
 
-  /** Re-lay out the lineage reachable from the selection (or everything),
-   *  keeping the first root where it is. */
+  /** ⇧T: line the maps up one under another — the selected ones, or all.
+   *  (Within a map, the layout keeps everything in place by itself.) */
   tidy(): void {
     const st = this.state;
-    const selected = st.selectedShapes().filter((s) => s.type === "node");
-    const all = st.nodes();
-    let ids: Set<string>;
-    let roots: string[];
-    if (selected.length) {
-      ids = new Set<string>();
-      const q = selected.map((s) => s.id);
-      while (q.length) {
-        const id = q.shift()!;
-        if (ids.has(id)) continue;
-        ids.add(id);
-        for (const e of st.outgoing(id)) q.push(e.to);
-      }
-      roots = selected.map((s) => s.id);
-    } else {
-      ids = new Set(all.map((n) => n.id));
-      roots = all.filter((n) => n.root).map((n) => n.id);
-    }
-    if (ids.size < 2) return;
-    this.relayout(ids, roots);
-    st.recordHistory();
+    this.arranger.settle();
+    const sel = st.selectedShapes().filter((s) => s.type === "node");
+    const roots = sel.length ? [...new Set(sel.map((s) => this.arranger.last?.rootOf.get(s.id) ?? s.id))] : undefined;
+    this.arranger.stack(roots);
   }
 
-  /** Lay out `ids` with the layered layout, anchored on its first root. */
-  relayout(ids: Set<string>, roots: string[] = []): void {
-    const st = this.state;
-    this.nodes.sync();
-    this.nodes.measureNow(ids);
-    const inputs = [...ids].map((id) => {
-      const s = st.get(id)!;
-      const { w, h } = isBox(s) ? boxSize(s) : { w: 0, h: 0 };
-      return { id, w, h };
-    });
-    // Each connection's port: the link row it leaves from, as measured.
-    const edges = st.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => {
-      const from = st.get(e.from);
-      const p = from && isBox(from) ? this.edges.sourcePoint(e.from, e.fromLink) : null;
-      return { from: e.from, to: e.to, sy: p && from && isBox(from) ? p.y - from.position.y : undefined };
-    });
-    const pos = layeredLayout(inputs, edges, { roots });
-    const anchorId = roots.find((r) => ids.has(r)) ?? inputs[0].id;
-    const anchor = st.get(anchorId) as Shape & { position: Point };
-    const lp = pos.get(anchorId)!;
-    const dx = anchor.position.x - lp.x, dy = anchor.position.y - lp.y;
-    st.patchShapes((s) => {
-      const p = pos.get(s.id);
-      if (!p || s.type === "draw") return s;
-      return { ...s, position: { x: p.x + dx, y: p.y + dy } };
-    });
+  /** Register a way to abandon a drag in progress (canvas, outline). */
+  onCancelGesture(fn: () => boolean): () => void {
+    this.cancellers.add(fn);
+    return () => this.cancellers.delete(fn);
+  }
+
+  /** Esc: abandon whatever drag is in progress. */
+  cancelGesture(): boolean {
+    for (const fn of this.cancellers) if (fn()) return true;
+    return false;
+  }
+
+  // ---------- reordering branches ----------
+
+  /** The places a node can move to among its siblings on the canvas: it
+   *  moves among the children its parent's map hangs from it. */
+  siblingSlots(nodeId: string): Slots | null {
+    const a = this.arranger.last;
+    const edgeId = a?.parentEdge.get(nodeId);
+    if (!a || !edgeId) return null;
+    return siblingSlots(this.state, edgeId, (e) => a.parentEdge.get(e.to) === e.id);
+  }
+
+  /** Move a branch to slot `k` (siblings.ts) and lay the map out again. */
+  reorder(slots: Slots, k: number): boolean {
+    if (!applySlot(this.state, slots, k)) return false;
+    this.arranger.run();
+    this.state.recordHistory();
+    return true;
+  }
+
+  /** ⌥↑ / ⌥↓: move a node one place up or down among its siblings. */
+  moveAmongSiblings(nodeId: string, delta: -1 | 1): boolean {
+    this.arranger.settle();
+    const slots = this.siblingSlots(nodeId);
+    if (!slots) return false;
+    const k = slots.index + delta;
+    if (k < 0 || k >= slots.units.length) return false;
+    return this.reorder(slots, k);
   }
 
   /** Put the selected shapes in a new area drawn around them. */
@@ -496,36 +506,23 @@ export class Board {
 
   // ---------- Hush flowchart navigation ----------
 
-  /** ⌘→ — a new node to the right of `id`, connected from it. */
+  /** ⌘→ — a new node connected from `id` (the layout places it). */
   flowChild(id: string): void {
-    const st = this.state;
-    const s = st.get(id);
+    const s = this.state.get(id);
     if (!s || s.type === "draw") return;
-    this.nodes.measureNow([id]);
     const b = getShapeBounds(s);
-    const obstacles = st.boxes().filter((x) => x.type !== "area" && x.id !== id).map(getShapeBounds);
-    const [p] = placeColumn(b, (b.minY + b.maxY) / 2, [{ w: DEFAULT_NODE_WIDTH, h: 64 }], obstacles);
-    this.addConnected(p, id);
+    this.addConnected({ x: b.maxX + 260, y: b.minY }, id);
   }
 
-  /** ⌘↓ — a new node below `id`, sharing its first parent. */
+  /** ⌘↓ — a new node just below `id`, sharing its parent. */
   flowSibling(id: string): void {
     const st = this.state;
     const s = st.get(id);
     if (!s || s.type === "draw") return;
-    this.nodes.measureNow([id]);
     const b = getShapeBounds(s);
-    const obstacles = st.boxes().filter((x) => x.type !== "area").map(getShapeBounds);
-    let y = b.maxY + 28;
-    const w = DEFAULT_NODE_WIDTH, h = 64;
-    for (let i = 0; i < 60; i++) {
-      const box = { minX: b.minX, minY: y, maxX: b.minX + w, maxY: y + h };
-      const hit = obstacles.find((o) => o.minX < box.maxX && o.maxX > box.minX && o.minY < box.maxY && o.maxY > box.minY);
-      if (!hit) break;
-      y = hit.maxY + 28;
-    }
-    const parent = st.incoming(id)[0];
-    this.addConnected({ x: b.minX, y }, parent?.from, parent?.fromLink);
+    const treeEdge = this.arranger.last?.parentEdge.get(id);
+    const parent = st.edges.find((e) => e.id === treeEdge) ?? st.incoming(id)[0];
+    this.addConnected({ x: b.minX, y: b.maxY + 40 }, parent?.from, parent?.fromLink, parent?.id);
   }
 
   /** ⌘← — back to the first parent of `id`. */
@@ -538,15 +535,30 @@ export class Board {
     else if (s?.type === "note") this.editor.start(parent.from, "text");
   }
 
-  private addConnected(at: Point, from?: string, fromLink?: string): void {
-    const node = this.addNode(at, {}, false);
-    if (from) this.state.addEdges([{ id: generateId("e"), from, to: node.id, fromLink, label: "" }]);
-    this.state.recordHistory();
+  /** A new node connected from `from`; `after` is a sibling connection
+   *  it goes just after. */
+  private addConnected(at: Point, from?: string, fromLink?: string, after?: string): void {
+    const st = this.state;
+    const node = this.addNode(at, {}, false, !from);
+    if (from) {
+      const edge = { id: generateId("e"), from, to: node.id, fromLink, label: "" };
+      st.addEdges([edge]);
+      const i = after ? st.edges.findIndex((e) => e.id === after) : -1;
+      const added = st.edges.find((e) => e.id === edge.id);
+      if (i >= 0 && added) {
+        const order = st.edges.filter((e) => e !== added);
+        order.splice(i + 1, 0, added);
+        st.setEdgeOrder(order);
+      }
+      this.arranger.run();
+    }
+    st.recordHistory();
     this.nodes.sync();
     this.editor.start(node.id, "title");
   }
 
   destroy(): void {
+    this.arranger.destroy();
     this.lineage.close();
     for (const fn of this.cleanup) fn();
     this.ink?.destroy();

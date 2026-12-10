@@ -1,8 +1,14 @@
 // Pointer input for the board (everything outside the pen tool, which the
 // ported ink layer owns). One gesture at a time per primary pointer:
 //
-//   press ──(moves past slop)──▶ drag | marquee | pan | connect | area
+//   press ──(moves past slop)──▶ drag | reorder | marquee | pan | connect | area
 //     └──(released in place)──▶ tap  (two taps close together = double)
+//
+// The layout places every node that hangs from another (arranger.ts), so
+// dragging one of those reorders it among its siblings: its branch follows
+// the pointer, the siblings part where it would land, and a dashed outline
+// shows its place; on release the layout puts it there. Anything else
+// (a map by its root, notes, images, areas, ink) moves freely.
 //
 // Touch: one finger on the canvas pans, on a shape drags it; two fingers
 // pan/pinch; a quick two-finger tap undoes, three-finger tap redoes.
@@ -13,7 +19,9 @@ import { DEFAULT_NODE_WIDTH } from "./types";
 import { openLink } from "../ui/browser";
 import { copyText } from "../platform/clipboard";
 import { I } from "../ui/icons";
-import { generateId, getShapeBounds, pointInBounds } from "./utils";
+import { boxSize, generateId, getMeasuredSize, getShapeBounds, pointInBounds } from "./utils";
+import { restingMetrics } from "./node-layer";
+import { slotVariant, type Slots } from "./siblings";
 import { collectShapesInPolygon, rectPolygon } from "./selection-region";
 import { isPrimaryMod } from "../platform/env";
 import { fitChatInput } from "./node-view";
@@ -57,13 +65,34 @@ interface Press {
   sel0: Set<string>;
 }
 
+interface Reorder {
+  kind: "reorder";
+  pointerId: number;
+  pointerType: string;
+  sel0: Set<string>;
+  world0: Point;
+  /** The node being moved, and its branch (which moves with it). */
+  id: string;
+  ids: Set<string>;
+  snapshot: Map<string, Shape>;
+  slots: Slots;
+  /** The whole layout with the node in each slot. */
+  options: Map<string, Point>[];
+  /** The slot it would land in now. */
+  k: number;
+  ghost: HTMLDivElement;
+  parentEl: HTMLElement | undefined;
+  release: () => void;
+}
+
 type Gesture =
   | Press
-  | { kind: "drag"; pointerId: number; pointerType: string; sel0: Set<string>; world0: Point; snapshot: Map<string, Shape>; ids: Set<string>; inkIds: Set<string> | null; dx: number; dy: number }
+  | Reorder
+  | { kind: "drag"; pointerId: number; pointerType: string; sel0: Set<string>; world0: Point; snapshot: Map<string, Shape>; ids: Set<string>; inkIds: Set<string> | null; dx: number; dy: number; release: () => void }
   | { kind: "marquee"; pointerId: number; pointerType: string; sel0: Set<string>; world0: Point; additive: boolean; base: Set<string>; el: HTMLDivElement; x0: number; y0: number }
   | { kind: "pan"; pointerId: number; x0: number; y0: number; cam: { x: number; y: number; zoom: number } }
   | { kind: "connect"; pointerId: number; from: string; fromLink?: string; hover: HTMLElement | null }
-  | { kind: "resize"; pointerId: number; id: string; handle: string; world0: Point; start: Shape }
+  | { kind: "resize"; pointerId: number; id: string; handle: string; world0: Point; start: Shape; release: () => void }
   | { kind: "area"; pointerId: number; world0: Point; el: HTMLDivElement; x0: number; y0: number };
 
 export function installPointer(board: Board): () => void {
@@ -72,7 +101,6 @@ export function installPointer(board: Board): () => void {
   let gesture: Gesture | null = null;
   let lastTap: { t: number; x: number; y: number; type: string; target: Target } | null = null;
   let linkTimer: number | null = null;
-  let dropShift = false;
 
   // ---------- classification ----------
 
@@ -192,7 +220,7 @@ export function installPointer(board: Board): () => void {
       const s = st.get(target.id);
       if (s) {
         if (!st.selectedIds.has(s.id)) st.setSelection([s.id]);
-        gesture = { kind: "resize", pointerId: e.pointerId, id: s.id, handle: target.handle, world0, start: s };
+        gesture = { kind: "resize", pointerId: e.pointerId, id: s.id, handle: target.handle, world0, start: s, release: board.arranger.hold() };
         return;
       }
     }
@@ -230,6 +258,12 @@ export function installPointer(board: Board): () => void {
         g.dx = dx; g.dy = dy;
         st.moveFromSnapshot(g.snapshot, dx, dy);
         if (g.inkIds) board.ink?.updateSelectionDrag(dx, dy);
+        return;
+      }
+      case "reorder": {
+        const dx = world.x - g.world0.x, dy = world.y - g.world0.y;
+        st.moveFromSnapshot(g.snapshot, dx, dy);
+        pickSlot(g, dy);
         return;
       }
       case "marquee": {
@@ -286,26 +320,116 @@ export function installPointer(board: Board): () => void {
         startConnect(g, t.id);
         return;
       case "shape": case "link": case "kind":
-        // ⌘ (or ⌥) held: the node moves on its own, its children stay.
-        startDrag(g, t.id, e.altKey || g.mods.alt || g.mods.mod || isPrimaryMod(e));
+        startDrag(g, t.id);
         return;
       default:
         gesture = null;
     }
   }
 
-  function startDrag(g: Press, id: string, alone: boolean): void {
+  function startDrag(g: Press, id: string): void {
+    const ar = board.arranger;
+    ar.settle();
+    if (st.get(id)?.type === "node" && ar.isPlaced(id)) {
+      startReorder(g, id);
+      return;
+    }
     if (!st.selectedIds.has(id)) {
       if (g.mods.shift) st.setSelection([...st.selectedIds, id]);
       else st.setSelection([id]);
     }
-    const ids = st.dragSet(st.selectedIds, alone);
+    // Nodes the layout places stay; a root brings its whole map.
+    const ids = ar.freeMoveSet(st.selectedIds);
+    if (ids.size === 0) {
+      gesture = null;
+      return;
+    }
     const drawIds = [...ids].filter((i) => st.get(i)?.type === "draw");
     const inkIds = drawIds.length && board.ink ? board.ink.beginSelectionDrag(drawIds) : null;
     const snapshot = new Map<string, Shape>();
     for (const s of st.shapes) if (ids.has(s.id) && !inkIds?.has(s.id)) snapshot.set(s.id, s);
     root.classList.add("is-dragging");
-    gesture = { kind: "drag", pointerId: g.pointerId, pointerType: g.pointerType, sel0: g.sel0, world0: g.world0, snapshot, ids, inkIds, dx: 0, dy: 0 };
+    gesture = {
+      kind: "drag", pointerId: g.pointerId, pointerType: g.pointerType, sel0: g.sel0, world0: g.world0,
+      snapshot, ids, inkIds, dx: 0, dy: 0, release: ar.hold(),
+    };
+  }
+
+  /** Dragging a node that hangs from another: it moves among its
+   *  siblings. Every place it could land is laid out up front, so the
+   *  preview is exactly what release will give. */
+  function startReorder(g: Press, id: string): void {
+    const ar = board.arranger;
+    const slots = board.siblingSlots(id);
+    if (!slots) {
+      gesture = null;
+      return;
+    }
+    if (st.selectedIds.size !== 1 || !st.selectedIds.has(id)) st.setSelection([id]);
+    // Selected, it shows its actions: measure it that way before planning.
+    board.nodes.sync();
+    board.nodes.measureNow([id]);
+    const options = slots.units.map((_, k) => ar.compute(slotVariant(st, slots, k)).pos);
+    const ids = ar.branch(id);
+    const snapshot = new Map<string, Shape>();
+    for (const s of st.shapes) if (ids.has(s.id)) snapshot.set(s.id, s);
+    const ghost = document.createElement("div");
+    ghost.className = "cn-drop-ghost";
+    const node = st.getNode(id)!;
+    const size = getMeasuredSize(id) ?? boxSize(node);
+    ghost.style.width = `${size.w}px`;
+    ghost.style.height = `${size.h}px`;
+    board.world.insertBefore(ghost, board.nodes.root);
+    const parentEl = board.nodes.element(slots.parent);
+    parentEl?.classList.add("is-drop-parent");
+    for (const x of ids) board.nodes.element(x)?.classList.add("is-lifted");
+    root.classList.add("is-dragging", "is-reordering");
+    const r: Reorder = {
+      kind: "reorder", pointerId: g.pointerId, pointerType: g.pointerType, sel0: g.sel0, world0: g.world0,
+      id, ids, snapshot, slots, options, k: slots.index, ghost, parentEl, release: ar.hold(),
+    };
+    gesture = r;
+    placeGhost(r, true);
+    // Siblings make room for it as it is now (selected).
+    ar.preview(options[r.k], ids);
+  }
+
+  /** The slot whose place for the node is nearest where it is held. A
+   *  new slot must be clearly nearer, so the preview doesn't flicker on
+   *  a boundary. */
+  function pickSlot(g: Reorder, dy: number): void {
+    const h = restingMetrics(g.id)?.h ?? 0;
+    const y0 = (g.snapshot.get(g.id) as LineageNode).position.y;
+    const held = y0 + dy + h / 2;
+    const dist = (k: number) => Math.abs(g.options[k].get(g.id)!.y + h / 2 - held);
+    let best = g.k;
+    for (let k = 0; k < g.options.length; k++) if (dist(k) < dist(best)) best = k;
+    if (best === g.k || dist(best) > dist(g.k) - 8) return;
+    g.k = best;
+    board.arranger.preview(g.options[best], g.ids);
+    placeGhost(g, false);
+  }
+
+  function placeGhost(g: Reorder, instant: boolean): void {
+    const p = g.options[g.k].get(g.id);
+    if (!p) return;
+    if (instant) g.ghost.style.transition = "none";
+    g.ghost.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    if (instant) {
+      void g.ghost.offsetWidth;
+      g.ghost.style.transition = "";
+    }
+  }
+
+  function endReorder(g: Reorder, cancelled: boolean): void {
+    g.ghost.remove();
+    g.parentEl?.classList.remove("is-drop-parent");
+    for (const x of g.ids) board.nodes.element(x)?.classList.remove("is-lifted");
+    root.classList.remove("is-dragging", "is-reordering");
+    g.release();
+    if (!cancelled && board.reorder(g.slots, g.k)) return;
+    // Back to where it was (or its place, if it was not moved).
+    board.arranger.run();
   }
 
   function startConnect(g: Press, from: string, fromLink?: string): void {
@@ -338,8 +462,10 @@ export function installPointer(board: Board): () => void {
         if (!cancelled) tap(g, e);
         return;
       case "drag":
-        dropShift = e.shiftKey;
         endDrag(g, cancelled);
+        return;
+      case "reorder":
+        endReorder(g, cancelled);
         return;
       case "marquee":
         g.el.remove();
@@ -353,9 +479,11 @@ export function installPointer(board: Board): () => void {
         if (!cancelled) finishConnect(g, e, world);
         return;
       case "resize":
+        g.release();
         if (cancelled) st.patchShape(g.id, () => g.start);
         else {
           if (g.start.type === "area") st.reparent(new Set(st.shapes.map((s) => s.id)));
+          board.arranger.run();
           st.recordHistory();
         }
         return;
@@ -374,6 +502,7 @@ export function installPointer(board: Board): () => void {
 
   function endDrag(g: Extract<Gesture, { kind: "drag" }>, cancelled: boolean): void {
     root.classList.remove("is-dragging");
+    g.release();
     if (cancelled) {
       st.moveFromSnapshot(g.snapshot, 0, 0);
       if (g.inkIds) {
@@ -385,8 +514,9 @@ export function installPointer(board: Board): () => void {
     if (g.inkIds) board.ink?.endSelectionDrag();
     if (g.dx || g.dy) {
       st.reparent(g.ids);
-      // Nodes it landed on get out of the way (⇧ held: drop on top).
-      if (!dropShift) st.makeRoomFor(g.ids);
+      // A map stays where it was dropped; maps it landed on make room.
+      const roots = [...g.ids].filter((id) => st.get(id)?.type === "node" && !board.arranger.isPlaced(id));
+      board.arranger.run({ pinned: roots });
       st.recordHistory();
     }
   }
@@ -405,9 +535,11 @@ export function installPointer(board: Board): () => void {
     // Pointer capture makes e.target the board; look at what is under it.
     const under = classify(document.elementFromPoint(e.clientX, e.clientY));
     if (under.t !== "empty") return;
-    // Dropped on empty canvas: a new node, connected, title being edited.
-    const node = board.addNode({ x: world.x + 8, y: world.y - 24 }, {}, false);
+    // Dropped on empty canvas: a new node, connected and placed by the
+    // layout, its title being edited.
+    const node = board.addNode({ x: world.x + 8, y: world.y - 24 }, {}, false, false);
     st.addEdges([{ id: generateId("e"), from: g.from, to: node.id, fromLink: g.fromLink, label: "" }]);
+    board.arranger.run();
     st.recordHistory();
     board.nodes.sync();
     board.editor.start(node.id, "title");
@@ -564,9 +696,10 @@ export function installPointer(board: Board): () => void {
         st.setSelection(g.sel0);
       }
       if (g.kind === "drag") endDrag(g, true);
+      else if (g.kind === "reorder") endReorder(g, true);
       else if (g.kind === "marquee" || g.kind === "area") g.el.remove();
       else if (g.kind === "connect") { board.edges.hidePreview(); g.hover?.classList.remove("is-connect-target"); root.classList.remove("is-connecting"); }
-      else if (g.kind === "resize") st.patchShape(g.id, () => g.start);
+      else if (g.kind === "resize") { g.release(); st.patchShape(g.id, () => g.start); }
     }
     const { mid, dist } = twoTouches();
     if (multi) {
@@ -777,6 +910,17 @@ export function installPointer(board: Board): () => void {
     el.style.height = `${Math.abs(y1 - y0)}px`;
   }
 
+  // Esc during a drag puts everything back.
+  const offCancel = board.onCancelGesture(() => {
+    const g = gesture;
+    if (!g || (g.kind !== "drag" && g.kind !== "reorder")) return false;
+    gesture = null;
+    if (root.hasPointerCapture(g.pointerId)) root.releasePointerCapture(g.pointerId);
+    if (g.kind === "drag") endDrag(g, true);
+    else endReorder(g, true);
+    return true;
+  });
+
   const up = (e: PointerEvent) => onUp(e);
   const cancel = (e: PointerEvent) => onUp(e, true);
   const noMenu = (e: Event) => { if (gesture || multi) e.preventDefault(); };
@@ -793,6 +937,7 @@ export function installPointer(board: Board): () => void {
   root.addEventListener("keydown", onChatKey);
   root.addEventListener("input", onChatInput);
   return () => {
+    offCancel();
     root.removeEventListener("keydown", onChatKey);
     root.removeEventListener("input", onChatInput);
     clearLinkTimer();

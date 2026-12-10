@@ -1,7 +1,8 @@
 // A small floating toolbar above the current selection: align and
-// distribute (as in Hush's selection toolbar), tidy, wrap in an area, the
-// AI actions for a single node, and delete. For a selected edge: edit or
-// suggest its label, reverse it, delete it.
+// distribute (as in Hush's selection toolbar; for what can be put
+// anywhere — notes, images, areas, and maps by their roots), wrap in an
+// area, the AI actions for a single node, and delete. For a selected
+// edge: edit or suggest its label, reverse it, delete it.
 
 import type { Board } from "./board";
 import type { Bounds } from "./types";
@@ -66,7 +67,8 @@ export class SelectionToolbar {
         { icon: I.lineage, title: "Lineage view: its ancestors and descendants in a line (⇧L)", run: () => b.lineage.open(id) },
       );
     }
-    if (sel.length >= 2) {
+    const free = b.freeSelection().length;
+    if (free >= 2) {
       out.push(
         { icon: I.alignLeft, title: "Align left", run: () => b.align("left") },
         { icon: I.alignCenter, title: "Align centres", run: () => b.align("center") },
@@ -76,14 +78,11 @@ export class SelectionToolbar {
         { icon: I.alignBottom, title: "Align bottom", run: () => b.align("bottom") },
       );
     }
-    if (sel.length >= 3) {
+    if (free >= 3) {
       out.push(
         { icon: I.distH, title: "Distribute horizontally", run: () => b.distribute("horizontal") },
         { icon: I.distV, title: "Distribute vertically", run: () => b.distribute("vertical") },
       );
-    }
-    if (nodes.length >= 1 && st.edges.some((e) => nodes.some((n) => n.id === e.from))) {
-      out.push({ icon: I.tidy, title: "Tidy this lineage (⇧T)", run: () => b.tidy() });
     }
     if (sel.length >= 1 && !(sel.length === 1 && sel[0].type === "area")) {
       out.push({ icon: I.area, title: "Wrap in an area (⌘G)", run: () => b.wrapSelectionInArea() });

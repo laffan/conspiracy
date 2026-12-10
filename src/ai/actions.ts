@@ -19,8 +19,7 @@
 import type { Board } from "../canvas/board";
 import type { Edge, LineageNode, NodeLink, Point } from "../canvas/types";
 import { DEFAULT_NODE_WIDTH } from "../canvas/types";
-import { boxSize, generateId, getShapeBounds, unionBounds } from "../canvas/utils";
-import { placeColumn } from "../canvas/layout";
+import { generateId, getShapeBounds, unionBounds } from "../canvas/utils";
 import { settings } from "../settings/settings";
 import { completeJSON, hasKey, providerLabel, streamText, toAIError } from "./providers";
 import {
@@ -168,8 +167,8 @@ export class AIController {
     st.addShapes(created);
     st.addEdges(g.edges.map((e) => ({ id: generateId("e"), from: ids.get(e.from)!, to: ids.get(e.to)!, label: e.label })));
     const all = new Set([root.id, ...created.map((n) => n.id)]);
-    b.relayout(all, [root.id]);
     st.setSelection([]);
+    b.arranger.run();
     st.recordHistory();
     const bounds = unionBounds([...all].map((id) => getShapeBounds(st.get(id)!)));
     if (bounds) b.fitBounds(bounds, { maxZoom: 1 });
@@ -274,35 +273,30 @@ export class AIController {
       this.host.toast("No new connections came back.");
       return;
     }
-    if (created.length) {
-      st.addShapes(created);
-      b.nodes.sync();
-      b.nodes.measureNow([nodeId, ...created.map((n) => n.id)]);
-      const createdIds = new Set(created.map((n) => n.id));
-      const sb = getShapeBounds(src);
-      const anchorY = (linkId && b.edges.sourcePoint(nodeId, linkId)?.y) || (sb.minY + sb.maxY) / 2;
-      const obstacles = st.boxes()
-        .filter((s) => s.type !== "area" && !createdIds.has(s.id) && s.id !== nodeId)
-        .map(getShapeBounds);
-      const pos = placeColumn(sb, anchorY, created.map((n) => boxSize(n)), obstacles);
-      const index = new Map(created.map((n, i) => [n.id, i]));
-      st.patchShapes((s) => (index.has(s.id) && s.type === "node" ? { ...s, position: pos[index.get(s.id)!] } : s));
-    }
+    // The new nodes appear where the layout puts them; the rest of the map
+    // makes room.
+    if (created.length) st.addShapes(created);
     st.addEdges(edges);
     if (linkId) {
       st.patchShape<LineageNode>(nodeId, (n) => ({
         ...n, links: n.links.map((l) => (l.id === linkId ? { ...l, expanded: true } : l)),
       }));
     }
+    const pos = b.arranger.run();
     st.recordHistory();
-    this.reveal([nodeId, ...created.map((n) => n.id)]);
+    this.reveal([nodeId, ...created.map((n) => n.id)], pos);
     this.refs?.find(created.map((n) => n.id), suggested);
   }
 
-  /** Pan (without zooming in) so `ids` are on screen, if they are not. */
-  private reveal(ids: string[]): void {
+  /** Pan (without zooming in) so `ids` are on screen, if they are not.
+   *  `places` are where they are heading, if they are moving. */
+  private reveal(ids: string[], places?: Map<string, Point>): void {
     const st = this.board.state;
-    const bounds = unionBounds(ids.map((id) => st.get(id)).filter(Boolean).map((s) => getShapeBounds(s!)));
+    const bounds = unionBounds(ids.map((id) => st.get(id)).filter(Boolean).map((s) => {
+      const b = getShapeBounds(s!);
+      const p = places?.get(s!.id);
+      return p ? { minX: p.x, minY: p.y, maxX: p.x + b.maxX - b.minX, maxY: p.y + b.maxY - b.minY } : b;
+    }));
     if (!bounds) return;
     const v = this.board.viewportWorld();
     const inside = bounds.minX >= v.minX && bounds.maxX <= v.maxX && bounds.minY >= v.minY && bounds.maxY <= v.maxY;

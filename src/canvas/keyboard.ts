@@ -57,6 +57,15 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
       }
       return;
     }
+    // ⌥↑ / ⌥↓: move the selected node up or down among its siblings.
+    if (e.altKey && !mod && (k === "ArrowUp" || k === "ArrowDown")) {
+      const sel = st.selectedShapes();
+      if (sel.length === 1 && sel[0].type === "node") {
+        e.preventDefault();
+        board.moveAmongSiblings(sel[0].id, k === "ArrowUp" ? -1 : 1);
+      }
+      return;
+    }
     if (mod && (k === "=" || k === "+")) { e.preventDefault(); board.zoomBy(1.25); return; }
     if (mod && k === "-") { e.preventDefault(); board.zoomBy(0.8); return; }
     if (mod && k === "0") { e.preventDefault(); board.zoomBy(1 / st.camera.zoom); return; }
@@ -68,6 +77,7 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
         board.deleteSelection();
         return;
       case "Escape":
+        if (board.cancelGesture()) return;
         if (st.tool !== "select") st.setTool("select");
         else st.clearSelection();
         return;
@@ -87,7 +97,9 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
         const step = e.shiftKey ? 10 : 1;
         const dx = k === "ArrowLeft" ? -step : k === "ArrowRight" ? step : 0;
         const dy = k === "ArrowUp" ? -step : k === "ArrowDown" ? step : 0;
-        const ids = st.dragSet(st.selectedIds, true);
+        // Nodes the layout places stay put; a root nudges its whole map.
+        const ids = board.arranger.freeMoveSet(st.selectedIds);
+        if (ids.size === 0) return;
         st.patchShapes((s: Shape) => (ids.has(s.id) ? moveShape(s, dx, dy) : s));
         nudged = true;
         return;
@@ -131,6 +143,7 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
     if (nudged && e.key.startsWith("Arrow")) {
       nudged = false;
       st.reparent(new Set(st.selectedIds));
+      board.arranger.run({ pinned: [...st.selectedIds] });
       st.recordHistory();
     }
   }

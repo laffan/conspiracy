@@ -10,10 +10,9 @@ import type {
   AreaShape, BoxShape, Camera, DrawingSubTool, Edge, Layer, LineageNode, Point, Shape, Tool,
 } from "./types";
 import { isBox } from "./types";
-import { UndoManager, type Checkpoint } from "./undo";
+import { UndoManager, sameList, type Checkpoint } from "./undo";
 import { boundsContain, generateId, getShapeBounds, moveShape } from "./utils";
 import { collectShapesInPolygon } from "./selection-region";
-import { makeRoom } from "./make-room";
 
 /** Keys whose change means the saved document changed. */
 export const CONTENT_KEYS = new Set(["shapes", "edges", "layers"]);
@@ -101,7 +100,7 @@ export class BoardState extends EventTarget {
     this.refPending.clear();
     this.chatStreams.clear();
     this.undoManager.init(this.checkpoint());
-    for (const k of ["layers", "activeLayerId", "shapes", "edges", "selectedIds", "camera", "busy", "history"]) this.notify(k);
+    for (const k of ["layers", "activeLayerId", "shapes", "edges", "selectedIds", "camera", "busy", "history", "loaded"]) this.notify(k);
   }
 
   private checkpoint(): Checkpoint {
@@ -127,7 +126,16 @@ export class BoardState extends EventTarget {
     const kept = [...this.selectedIds].filter((id) => ids.has(id));
     if (kept.length !== this.selectedIds.size) this.selectedIds = new Set(kept);
     if (this.selectedEdgeId && !this.edges.some((e) => e.id === this.selectedEdgeId)) this.selectedEdgeId = null;
-    for (const k of ["layers", "shapes", "edges", "selectedIds", "history"]) this.notify(k);
+    for (const k of ["layers", "shapes", "edges", "selectedIds", "history", "restored"]) this.notify(k);
+  }
+
+  /** Fold where the layout has put nodes into the latest undo step, when
+   *  that step differs from the board only in node positions (and the
+   *  areas they sit in). Anything else unrecorded waits for the next
+   *  step, which will carry the positions with it. */
+  settleHistory(): void {
+    this.undoManager.amend(this.checkpoint(), (a, b) => sameButPlaces(a.shapes, b.shapes)
+      && sameList(a.edges, b.edges) && sameList(a.layers, b.layers));
   }
 
   // ---------- lookups ----------
@@ -217,6 +225,14 @@ export class BoardState extends EventTarget {
 
   // ---------- edges ----------
 
+  /** Put the connections in a new order (the same set). Within a link
+   *  row, children are laid out in this order. */
+  setEdgeOrder(list: Edge[]): void {
+    if (list.length !== this.edges.length || list.every((e, i) => e === this.edges[i])) return;
+    this.edges = list.slice();
+    this.notify("edges");
+  }
+
   addEdges(list: Edge[]): void {
     if (list.length === 0) return;
     const ids = new Set(this.shapes.map((s) => s.id));
@@ -261,7 +277,8 @@ export class BoardState extends EventTarget {
       this.shapes = this.shapes.map((s) => {
         const ids = s.type === "node" ? added.get(s.id) : undefined;
         if (!ids || s.type !== "node") return s;
-        const at = s.links.filter((l) => l.auto).length;
+        let at = 0;
+        while (at < s.links.length && s.links[at].auto) at++;
         const rows = ids.map((id) => ({ id, label: "", auto: true, expanded: true }));
         return { ...s, links: [...s.links.slice(0, at), ...rows, ...s.links.slice(at)] };
       });
@@ -396,54 +413,7 @@ export class BoardState extends EventTarget {
     this.notify("busy");
   }
 
-  // ---------- drag sets ----------
-
-  /** What a drag of `ids` carries: the shapes themselves, the contents of
-   *  any area among them, and — unless `alone` — their lineage. Hush's
-   *  flowchart drags pull every transitive descendant; a lineage is a DAG,
-   *  so a node comes along only when every edge into it starts at
-   *  something already moving. A node with a parent left behind stays. */
-  dragSet(ids: Iterable<string>, alone = false): Set<string> {
-    const moving = new Set(ids);
-    const byId = new Map(this.shapes.map((s) => [s.id, s]));
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const s of this.shapes) {
-        if (moving.has(s.id)) continue;
-        if (s.parentId && moving.has(s.parentId) && byId.get(s.parentId)?.type === "area") {
-          moving.add(s.id);
-          grew = true;
-          continue;
-        }
-        if (alone || s.type !== "node") continue;
-        const inc = this.edges.filter((e) => e.to === s.id);
-        if (inc.length > 0 && inc.every((e) => moving.has(e.from) && byId.get(e.from)?.type === "node")) {
-          moving.add(s.id);
-          grew = true;
-        }
-      }
-    }
-    return moving;
-  }
-
-  /** After `ids` were dropped, push the nodes they landed on out of the
-   *  way (make-room.ts). Returns the ids that moved. */
-  makeRoomFor(ids: Set<string>): Set<string> {
-    const nodes = this.shapes.filter((s): s is LineageNode => s.type === "node");
-    const moved = nodes.filter((n) => ids.has(n.id)).map(getShapeBounds);
-    if (!moved.length) return new Set();
-    const others = nodes.filter((n) => !ids.has(n.id)).map((n) => ({ id: n.id, b: getShapeBounds(n) }));
-    const shifts = makeRoom(moved, others);
-    if (!shifts.size) return new Set();
-    this.patchShapes((s) => {
-      const d = shifts.get(s.id);
-      return d ? moveShape(s, d.dx, d.dy) : s;
-    });
-    const pushed = new Set(shifts.keys());
-    this.reparent(pushed);
-    return pushed;
-  }
+  // ---------- areas ----------
 
   /** After a move, adopt dropped shapes into the smallest area that wholly
    *  contains them and release those that left their area. */
@@ -465,6 +435,8 @@ export class BoardState extends EventTarget {
   // ---------- engine-driven move of a mixed selection (ShimState) ----------
 
   private externalSnapshot: Map<string, Shape> | null = null;
+  /** The ink engine is moving a mixed selection. */
+  get externalMoving(): boolean { return this.externalSnapshot != null; }
 
   beginExternalMove(): void {
     const snap = new Map<string, Shape>();
@@ -487,4 +459,21 @@ export class BoardState extends EventTarget {
   boxes(): BoxShape[] {
     return this.shapes.filter(isBox);
   }
+}
+
+/** The same shapes, but for where nodes are and which area holds them. */
+function sameButPlaces(a: Shape[], b: Shape[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x.id !== y.id || x.type !== "node" || y.type !== "node") return false;
+    const rx = x as unknown as Record<string, unknown>, ry = y as unknown as Record<string, unknown>;
+    const keys = new Set([...Object.keys(rx), ...Object.keys(ry)]);
+    for (const k of keys) {
+      if (k === "position" || k === "parentId") continue;
+      if (rx[k] !== ry[k]) return false;
+    }
+  }
+  return true;
 }

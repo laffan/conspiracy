@@ -248,6 +248,8 @@ export class FieldEditor {
     }
     st.recordHistory();
     b.nodes.sync();
+    // The layout waited while the field was typed into.
+    b.arranger.schedule();
   }
 
   private commitNode(n: LineageNode, field: string, raw: string): void {
@@ -301,6 +303,7 @@ export class FieldEditor {
     }
     this.board.nodes.sync();
     this.board.edges.render();
+    this.board.arranger.schedule();
   }
 }
 

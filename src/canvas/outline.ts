@@ -13,10 +13,16 @@
 // Keyboard (once the list has focus, e.g. after clicking a row): ↑/↓ move
 // through the rows, selecting and revealing each node; → unfolds a row,
 // or steps into its first child; ← folds it, or steps out to its parent;
-// Return edits the title; Esc hands the keys back to the canvas.
+// ⌥↑/⌥↓ move the node up or down among its siblings; Return edits the
+// title; Esc hands the keys back to the canvas.
+//
+// Dragging a row (with a mouse, or after holding a finger on it) moves
+// its node among its siblings, as on the canvas (siblings.ts): a line
+// shows where it will go, and the canvas shows the result as it would be.
 
 import type { Board } from "./board";
-import type { Edge, LineageNode, NodeKind } from "./types";
+import type { Edge, LineageNode, NodeKind, Point } from "./types";
+import { siblingSlots, slotVariant, type Slots } from "./siblings";
 import { I } from "../ui/icons";
 import { KIND_COLORS, KIND_LABELS, KIND_ORDER, KIND_PLURALS } from "./kinds";
 import { settings } from "../settings/settings";
@@ -27,6 +33,8 @@ const kindOf = (n: LineageNode): NodeKind => n.kind ?? "other";
 interface Row {
   key: string;
   id: string;
+  /** The connection from the row's parent (none for a top row). */
+  edgeId?: string;
   depth: number;
   via: string;
   /** Some ancestors between this row and the one above it are filtered out. */
@@ -50,16 +58,16 @@ export function buildOutline(
     (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e);
     hasParent.add(e.to);
   }
-  // Children in the order of the parent's links, then top to bottom.
+  // Children in the order of the parent's links, then of the connections
+  // (the order the canvas lays them out in).
+  const edgeIndex = new Map(edges.map((e, i) => [e.id, i]));
   for (const [from, list] of out) {
     const parent = byId.get(from)!;
     const linkIndex = new Map(parent.links.map((l, i) => [l.id, i]));
     list.sort((a, b) => {
       const la = a.fromLink != null ? linkIndex.get(a.fromLink) ?? 999 : 999;
       const lb = b.fromLink != null ? linkIndex.get(b.fromLink) ?? 999 : 999;
-      if (la !== lb) return la - lb;
-      const na = byId.get(a.to)!, nb = byId.get(b.to)!;
-      return na.position.y - nb.position.y || na.position.x - nb.position.x;
+      return la - lb || edgeIndex.get(a.id)! - edgeIndex.get(b.id)!;
     });
   }
   const byPlace = (a: LineageNode, b: LineageNode) =>
@@ -81,7 +89,7 @@ export function buildOutline(
     visibleBelow.set(id, v);
     return v;
   };
-  const walk = (id: string, depth: number, via: string, skipped: boolean, path: string[], key: string) => {
+  const walk = (id: string, depth: number, via: string, skipped: boolean, path: string[], key: string, edgeId?: string) => {
     if (rows.length >= MAX_ROWS) return;
     const loop = path.includes(id);
     const kids = out.get(id) ?? [];
@@ -89,15 +97,15 @@ export function buildOutline(
     if (!shownKind(byId.get(id)!)) {
       // Filtered out: its children take its place.
       if (loop) return;
-      for (const e of kids) walk(e.to, depth, "", true, [...path, id], `${key}/${e.id}`);
+      for (const e of kids) walk(e.to, depth, "", true, [...path, id], `${key}/${e.id}`, e.id);
       return;
     }
     const repeat = !loop && shown.has(id);
     const hasChildren = !loop && kids.some((e) => anyVisible(e.to, new Set()));
-    rows.push({ key, id, depth, via, skipped, repeat, loop, hasChildren });
+    rows.push({ key, id, edgeId, depth, via, skipped, repeat, loop, hasChildren });
     shown.add(id);
     if (loop || collapsed.has(key)) return;
-    for (const e of kids) walk(e.to, depth + 1, e.label, false, [...path, id], `${key}/${e.id}`);
+    for (const e of kids) walk(e.to, depth + 1, e.label, false, [...path, id], `${key}/${e.id}`, e.id);
   };
   for (const r of roots) walk(r.id, 0, "", false, [], r.id);
   // Whatever is only reachable through a cycle.
@@ -118,6 +126,11 @@ export class OutlinePanel {
   private queued = false;
   private visible = false;
   private off: () => void;
+  private offCancel: () => void;
+  /** A row being pressed or dragged. */
+  private drag: RowDrag | null = null;
+  /** The click that ends a drag is not a click on the row. */
+  private swallowClick = false;
 
   constructor(parent: HTMLElement, private board: Board, onClose: () => void) {
     this.el = document.createElement("aside");
@@ -163,6 +176,156 @@ export class OutlinePanel {
     });
     this.list.addEventListener("pointerover", (e) => this.hover((e.target as Element).closest<HTMLElement>(".cn-outline-row")?.dataset.id ?? null));
     this.list.addEventListener("pointerleave", () => this.hover(null));
+    this.list.addEventListener("pointerdown", (e) => this.onRowDown(e));
+    this.list.addEventListener("pointermove", (e) => this.onRowMove(e));
+    this.list.addEventListener("pointerup", (e) => this.onRowUp(e, false));
+    this.list.addEventListener("pointercancel", (e) => this.onRowUp(e, true));
+    // A finger that has picked a row up drags it instead of scrolling.
+    this.list.addEventListener("touchmove", (e) => { if (this.drag?.started) e.preventDefault(); }, { passive: false });
+    this.offCancel = board.onCancelGesture(() => {
+      if (!this.drag?.started) return false;
+      this.endRowDrag(true);
+      return true;
+    });
+  }
+
+  // ---------- dragging rows ----------
+
+  private onRowDown(e: PointerEvent): void {
+    if (e.button !== 0 || this.drag) return;
+    const target = e.target as Element;
+    const el = target.closest<HTMLElement>(".cn-outline-row");
+    if (!el || target.closest(".cn-outline-toggle")) return;
+    const row = this.rows.find((r) => r.key === el.dataset.key);
+    // Rows shown under a filtered-out parent stay where they are.
+    if (!row?.edgeId || row.skipped) return;
+    const touch = e.pointerType !== "mouse";
+    this.drag = { pointerId: e.pointerId, row, x0: e.clientX, y0: e.clientY, touch, started: false, timer: 0 };
+    // Fingers and the Pencil scroll the list: they pick a row up by
+    // holding still on it.
+    if (touch) this.drag.timer = window.setTimeout(() => this.beginRowDrag(), 320);
+  }
+
+  private onRowMove(e: PointerEvent): void {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d.started) {
+      const moved = Math.hypot(e.clientX - d.x0, e.clientY - d.y0);
+      if (d.touch) {
+        if (moved > 8) this.endRowDrag(true);
+        return;
+      }
+      if (moved < 4) return;
+      this.beginRowDrag();
+      if (!this.drag?.started) return;
+    }
+    e.preventDefault();
+    this.moveRowDrag(e.clientY);
+  }
+
+  private onRowUp(e: PointerEvent, cancelled: boolean): void {
+    if (!this.drag || e.pointerId !== this.drag.pointerId) return;
+    this.endRowDrag(cancelled);
+  }
+
+  private beginRowDrag(): void {
+    const d = this.drag;
+    if (!d || d.started) return;
+    const b = this.board;
+    b.arranger.settle();
+    const slots = siblingSlots(b.state, d.row.edgeId!);
+    const lines = slots ? this.slotLines(d.row, slots) : [];
+    if (!slots || lines.filter(Number.isFinite).length < 2) {
+      this.drag = null;
+      return;
+    }
+    d.started = true;
+    d.slots = slots;
+    d.lines = lines;
+    d.k = slots.index;
+    d.options = slots.units.map((_, k) => b.arranger.compute(slotVariant(b.state, slots, k)).pos);
+    d.release = b.arranger.hold();
+    try { this.list.setPointerCapture(d.pointerId); } catch { /* already released */ }
+    this.list.classList.add("is-dragging");
+    this.list.querySelector(`.cn-outline-row[data-key="${CSS.escape(d.row.key)}"]`)?.classList.add("is-dragged");
+    d.line = document.createElement("div");
+    d.line.className = "cn-outline-drop";
+    d.line.style.left = `${8 + d.row.depth * 14 + 18}px`;
+    this.list.append(d.line);
+    this.placeRowLine(d);
+    if (d.touch) navigator.vibrate?.(10);
+  }
+
+  /** Where the line goes for each slot, in the list's scrolled content
+   *  (NaN where a slot's neighbours are not shown). */
+  private slotLines(row: Row, slots: Slots): number[] {
+    const st = this.board.state;
+    const parentKey = row.key.slice(0, row.key.lastIndexOf("/"));
+    const edges = new Map(st.edges.map((e) => [e.id, e]));
+    const unitOf = (r: Row) => (!r.edgeId ? null : slots.mode === "edge" ? r.edgeId : edges.get(r.edgeId)?.fromLink ?? null);
+    const els = Array.from(this.list.querySelectorAll<HTMLElement>(".cn-outline-row"));
+    const spans = new Map<string, { top: number; bottom: number }>();
+    for (let i = 0; i < this.rows.length && i < els.length; i++) {
+      const r = this.rows[i];
+      if (r.depth !== row.depth || r.skipped || r.key.slice(0, r.key.lastIndexOf("/")) !== parentKey) continue;
+      const u = unitOf(r);
+      if (u == null || !slots.units.includes(u)) continue;
+      // A row's span runs to the next row no deeper than it.
+      let j = i + 1;
+      while (j < this.rows.length && this.rows[j].depth > r.depth) j++;
+      const last = els[els.length - 1];
+      const top = els[i].offsetTop;
+      const bottom = j < els.length ? els[j].offsetTop : last.offsetTop + last.offsetHeight;
+      const span = spans.get(u);
+      spans.set(u, span ? { top: Math.min(span.top, top), bottom: Math.max(span.bottom, bottom) } : { top, bottom });
+    }
+    const moving = slots.units[slots.index];
+    const rest = slots.units.filter((u) => u !== moving);
+    return slots.units.map((_, k) => {
+      if (k === slots.index) return spans.get(moving)?.top ?? NaN;
+      if (k < rest.length) return spans.get(rest[k])?.top ?? NaN;
+      return spans.get(rest[rest.length - 1])?.bottom ?? NaN;
+    });
+  }
+
+  private moveRowDrag(clientY: number): void {
+    const d = this.drag;
+    if (!d?.started || !d.lines || d.k == null) return;
+    const r = this.list.getBoundingClientRect();
+    // Near the top or bottom edge, the list scrolls.
+    if (clientY < r.top + 28) this.list.scrollTop -= 10;
+    else if (clientY > r.bottom - 28) this.list.scrollTop += 10;
+    const y = clientY - r.top + this.list.scrollTop;
+    const dist = (k: number) => (Number.isFinite(d.lines![k]) ? Math.abs(d.lines![k] - y) : Infinity);
+    let best = d.k;
+    for (let k = 0; k < d.lines.length; k++) if (dist(k) < dist(best)) best = k;
+    if (best === d.k || dist(best) > dist(d.k) - 4) return;
+    d.k = best;
+    this.placeRowLine(d);
+    const pos = d.options?.[best];
+    if (pos) this.board.arranger.preview(pos, new Set());
+  }
+
+  private placeRowLine(d: RowDrag): void {
+    if (!d.line || !d.lines || d.k == null) return;
+    d.line.style.top = `${d.lines[d.k]}px`;
+  }
+
+  private endRowDrag(cancelled: boolean): void {
+    const d = this.drag;
+    this.drag = null;
+    if (!d) return;
+    clearTimeout(d.timer);
+    if (!d.started) return;
+    this.swallowClick = true;
+    window.setTimeout(() => { this.swallowClick = false; }, 0);
+    try { if (this.list.hasPointerCapture(d.pointerId)) this.list.releasePointerCapture(d.pointerId); } catch { /* gone */ }
+    d.line?.remove();
+    this.list.classList.remove("is-dragging");
+    d.release?.();
+    const b = this.board;
+    if (cancelled || !d.slots || d.k == null || !b.reorder(d.slots, d.k)) b.arranger.run();
+    this.render();
   }
 
   // ---------- width ----------
@@ -296,6 +459,7 @@ export class OutlinePanel {
   }
 
   private onClick(e: MouseEvent): void {
+    if (this.swallowClick) return;
     const row = (e.target as Element).closest<HTMLElement>(".cn-outline-row");
     if (!row) return;
     if ((e.target as Element).closest(".cn-outline-toggle")) {
@@ -315,6 +479,24 @@ export class OutlinePanel {
   // ---------- keyboard ----------
 
   private onKey(e: KeyboardEvent): void {
+    if (e.key === "Escape" && this.drag?.started) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.endRowDrag(true);
+      return;
+    }
+    // ⌥↑ / ⌥↓: move the node among its siblings.
+    if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = this.rows.find((r) => r.key === this.cursorKey);
+      if (!cur?.edgeId || cur.skipped) return;
+      this.board.arranger.settle();
+      const slots = siblingSlots(this.board.state, cur.edgeId);
+      const k = slots ? slots.index + (e.key === "ArrowUp" ? -1 : 1) : -1;
+      if (slots && k >= 0 && k < slots.units.length) this.board.reorder(slots, k);
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const rows = this.rows;
     if (!rows.length) return;
@@ -408,6 +590,8 @@ export class OutlinePanel {
   }
 
   render(): void {
+    // The rows stay as they are while one is being dragged.
+    if (this.drag?.started) return;
     const st = this.board.state;
     const nodes = st.nodes();
     const hidden = this.hiddenKinds();
@@ -483,6 +667,26 @@ export class OutlinePanel {
 
   destroy(): void {
     this.off();
+    this.offCancel();
     this.el.remove();
   }
+}
+
+interface RowDrag {
+  pointerId: number;
+  row: Row;
+  x0: number;
+  y0: number;
+  /** Not a mouse: picked up by holding still. */
+  touch: boolean;
+  timer: number;
+  started: boolean;
+  slots?: Slots;
+  /** The line's place for each slot. */
+  lines?: number[];
+  k?: number;
+  /** The canvas laid out with the node in each slot. */
+  options?: Map<string, Point>[];
+  line?: HTMLDivElement;
+  release?: () => void;
 }

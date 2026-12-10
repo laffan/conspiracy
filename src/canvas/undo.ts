@@ -31,7 +31,7 @@ function sameRecord(a: object, b: object): boolean {
   return ka.length === Object.keys(rb).length && ka.every((k) => ra[k] === rb[k]);
 }
 
-function sameList<T extends object>(a: T[], b: T[]): boolean {
+export function sameList<T extends object>(a: T[], b: T[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (!sameRecord(a[i], b[i])) return false;
   return true;
@@ -60,6 +60,16 @@ export class UndoManager {
     this.history.push(snapshot(cp));
     if (this.history.length > MAX_HISTORY) this.history.shift();
     this.index = this.history.length - 1;
+    return true;
+  }
+
+  /** Replace the current step with `cp` when `same(current, cp)` holds:
+   *  for changes that belong to the step already recorded (where the
+   *  layout put nodes after it), so they are not a step of their own. */
+  amend(cp: Checkpoint, same: (a: Checkpoint, b: Checkpoint) => boolean): boolean {
+    const current = this.history[this.index];
+    if (!current || !same(current, cp)) return false;
+    this.history[this.index] = snapshot(cp);
     return true;
   }
 

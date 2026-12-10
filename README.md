@@ -128,25 +128,40 @@ outline, flowchart navigation) is ported from the Notebook in
   scrolling pans instead. Settings → Appearance → Scrolling can swap this, so
   that scrolling pans and ⌘ / ⌥ zooms. Pinching on a trackpad or the screen
   always zooms, as do the toolbar's ± buttons and ⌘= / ⌘-.
-- **Layout.** The initial graph and Tidy (⇧T) lay the graph out child-first.
-  - Columns are generations, as before.
+- **Layout.** The app places every node that hangs from another. You place
+  only the root of each map (a map is a root and everything reachable from
+  it); the rest is laid out again whenever the graph changes: links added or
+  removed, nodes grown or shrunk, branches reordered.
+  - Columns are generations.
   - Each subtree is arranged before its parent. A child sits level with the
     link row its connection leaves from, so a lone child's connection is a
     straight line, and several children fan out evenly above and below
     their rows.
   - Neighbouring families are pushed apart only as far as their
-    descendants need, so parents with many descendants get more room. The
-    gap between two families is wider than the gap between siblings.
+    descendants need, so parents with many descendants get more room.
+    Siblings are 36px apart and families 76px; no two nodes come closer than
+    15px.
   - A node with several parents is placed under the first that reaches
     it; its other connections are drawn as they fall.
+  - Selecting a node opens its chat and actions. The nodes below it in its
+    column move down to make room for them; nothing above it moves.
+  - Maps keep apart by themselves: a map dragged onto another pushes that
+    one aside, and a map that grows into its neighbour pushes the neighbour
+    away. ⇧T lines the maps up one under another (the selected ones, or all).
+  - Changes glide into place; undo restores the earlier arrangement along
+    with the change.
 - **Flowchart behaviour.**
-  - Dragging a node carries the descendants that hang only from it; hold ⌘
-    (or ⌥) to move it alone.
-  - Nodes make room on drop. Each node the dropped one lands on moves away
-    from it: down or up when the two overlap one above the other, right or
-    left when side by side. A node pushed onto another pushes that one the
-    same way, so a column shifts as one. Hold ⇧ while releasing to drop on
-    top instead. Undo restores both.
+  - Dragging a node reorders its branch among its siblings. The branch
+    lifts, the other branches show where it would land, and a dashed outline
+    marks the drop place. Releasing commits the order and the app lays the
+    map out around it; Esc during the drag cancels. A node can be moved
+    among the children of its parent, not to a different parent.
+  - The order is kept in the graph: a branch that is alone on its link row
+    moves the row in the parent's list of links; branches that share a row
+    change the order of their connections.
+  - ⌥↑ / ⌥↓ move the selected node's branch up or down one place.
+  - Dragging a map's root moves the whole map. Notes, areas and ink move
+    freely as before, and align / distribute work on them and on map roots.
   - ⌘→ / ⌘↓ / ⌘← create a child, create a sibling, or go to the parent, as in
     Hush.
 - **Outline** (right sidebar, ⌘⇧O). The graph as an indented list of
@@ -160,6 +175,9 @@ outline, flowchart navigation) is ported from the Notebook in
     of hidden nodes move up to the nearest shown ancestor, marked "…".
   - While the outline is open, nodes of the kinds it hides fade on the
     canvas, along with their connections.
+  - Drag a row to reorder its branch among its siblings, as on the canvas. A
+    line marks where it will land and the canvas previews the result; Esc
+    cancels. On a touch screen, hold the row for a moment before dragging.
   - Drag the panel's left edge to resize it; double-click the edge to reset.
   - Keyboard, once the list has focus (click a row):
     - ↑ / ↓ move through the rows, selecting each node and scrolling the
@@ -168,6 +186,7 @@ outline, flowchart navigation) is ported from the Notebook in
     - ← folds a row, or steps out to its parent.
     - Home / End jump to the first / last row.
     - ↩ edits the title.
+    - ⌥↑ / ⌥↓ move the row's branch up or down among its siblings.
     - Esc returns the keys to the canvas.
 
 ### Keyboard
@@ -182,8 +201,10 @@ outline, flowchart navigation) is ported from the Notebook in
 | ⌘A, ⌘D, ⌘G | Select all, duplicate, wrap in area |
 | ⌫ | Delete selection |
 | ↩ | Edit the selected node's title or the selected edge's label |
-| Arrow keys | Nudge (⇧ for 10px) |
-| ⇧T | Tidy the selected lineage, or everything |
+| Arrow keys | Nudge notes, areas, ink and map roots (⇧ for 10px) |
+| ⌥↑ / ⌥↓ | Move the selected branch up / down among its siblings |
+| ⇧T | Line up the selected maps, or all of them |
+| Esc | Cancel a drag; otherwise back to Select, then clear the selection |
 | ⇧L | Lineage view of the selected node |
 | 1 / 2 | Fit all / fit selection |
 | ⌘= ⌘- ⌘0 | Zoom in / out / 100% |

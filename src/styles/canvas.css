@@ -77,6 +77,25 @@
 }
 .cn-node.is-outline-hover { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
 
+/* Reordering a branch (pointer.ts): the branch follows the pointer, its
+   parent is ringed, and a dashed outline marks where it will land. */
+.cn-node.is-lifted {
+  z-index: 4;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.2), var(--shadow);
+  opacity: 0.94;
+}
+.cn-node.is-drop-parent { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
+.cn-drop-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  pointer-events: none;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
 .cn-thumb:empty { display: none; }
 
 /* A person's photo (refs/portraits.ts), floated beside title and summary. */
@@ -662,6 +681,32 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 .cn-outline-row.is-repeat .cn-outline-label, .cn-outline-row.is-loop .cn-outline-label { color: var(--muted); }
 .cn-outline-mark { flex: none; color: var(--muted); font-size: 0.9em; }
 .cn-outline-empty { padding: 12px 10px; color: var(--muted); }
+/* Dragging a row to reorder it among its siblings (outline.ts). */
+.cn-outline-list { position: relative; }
+.cn-outline-row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cn-outline-list.is-dragging, .cn-outline-list.is-dragging * { cursor: grabbing !important; }
+.cn-outline-row.is-dragged { opacity: 0.4; }
+.cn-outline-list.is-dragging .cn-outline-row:hover { background: none; }
+.cn-outline-drop {
+  position: absolute;
+  right: 8px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.cn-outline-drop::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: var(--ui-bg);
+}
 
 /* Kinds switched off in the outline's filter fade back on the canvas. */
 .cn-shape.is-faded { opacity: 0.16; }

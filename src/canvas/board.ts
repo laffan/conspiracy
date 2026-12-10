@@ -59,6 +59,8 @@ export class Board {
   readonly edges: EdgeLayer;
   readonly editor: FieldEditor;
   readonly lineage: LineageView;
+  /** What a wheel / two-finger swipe does (Settings → Appearance). */
+  wheelMode: "zoom" | "pan" = "zoom";
   ink: DrawingLayer | null = null;
   theme: CanvasTheme;
   pencilOnly = false;
@@ -428,7 +430,13 @@ export class Board {
       const { w, h } = isBox(s) ? boxSize(s) : { w: 0, h: 0 };
       return { id, w, h };
     });
-    const pos = layeredLayout(inputs, st.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), { roots });
+    // Each connection's port: the link row it leaves from, as measured.
+    const edges = st.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => {
+      const from = st.get(e.from);
+      const p = from && isBox(from) ? this.edges.sourcePoint(e.from, e.fromLink) : null;
+      return { from: e.from, to: e.to, sy: p && from && isBox(from) ? p.y - from.position.y : undefined };
+    });
+    const pos = layeredLayout(inputs, edges, { roots });
     const anchorId = roots.find((r) => ids.has(r)) ?? inputs[0].id;
     const anchor = st.get(anchorId) as Shape & { position: Point };
     const lp = pos.get(anchorId)!;

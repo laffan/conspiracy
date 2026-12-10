@@ -43,8 +43,13 @@ export interface AppSettings {
   outlineWidth: number;
   /** Node kinds hidden in the outline. */
   outlineHiddenKinds: string[];
+  /** What scrolling (a mouse wheel or a two-finger trackpad swipe) does to
+   *  the canvas. Pinching always zooms. */
+  wheel: WheelMode;
   ai: AISettings;
 }
+
+export type WheelMode = "zoom" | "pan";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   appearance: "auto",
@@ -59,6 +64,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showOutline: false,
   outlineWidth: 280,
   outlineHiddenKinds: [],
+  wheel: "zoom",
   ai: {
     provider: "anthropic",
     anthropicKey: "",

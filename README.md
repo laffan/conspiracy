@@ -115,6 +115,22 @@ outline, flowchart navigation) is ported from the Notebook in
   - The pen only writes. Holding it still never turns a stroke into a
     selection, and putting it down clears any selection so it writes at
     once. To select ink, use the lasso (L) or the Select tool.
+- **Zoom and scroll.** A mouse wheel or a two-finger trackpad swipe zooms
+  around the pointer. A sideways swipe moves sideways, and ⌘ or ⌥ while
+  scrolling pans instead. Settings → Appearance → Scrolling can swap this, so
+  that scrolling pans and ⌘ / ⌥ zooms. Pinching on a trackpad or the screen
+  always zooms, as do the toolbar's ± buttons and ⌘= / ⌘-.
+- **Layout.** The initial graph and Tidy (⇧T) lay the graph out child-first.
+  - Columns are generations, as before.
+  - Each subtree is arranged before its parent. A child sits level with the
+    link row its connection leaves from, so a lone child's connection is a
+    straight line, and several children fan out evenly above and below
+    their rows.
+  - Neighbouring families are pushed apart only as far as their
+    descendants need, so parents with many descendants get more room. The
+    gap between two families is wider than the gap between siblings.
+  - A node with several parents is placed under the first that reaches
+    it; its other connections are drawn as they fall.
 - **Flowchart behaviour.**
   - Dragging a node carries the descendants that hang only from it; hold ⌘
     (or ⌥) to move it alone.
@@ -153,6 +169,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | V N T A | Select, Node, Note, Area tools |
 | P E L | Pen: draw, erase, lasso |
 | Space (hold) | Pan |
+| Wheel / swipe | Zoom (⌘ or ⌥: pan; ⇧: sideways), or the reverse in Settings |
 | ⌘Z / ⇧⌘Z | Undo / redo (two- and three-finger tap on iPad) |
 | ⌘A, ⌘D, ⌘G | Select all, duplicate, wrap in area |
 | ⌫ | Delete selection |
@@ -293,6 +310,13 @@ npm run build:ios
     it was.
   - Trackpad pinches arrive from WebKit both as gesture events and as
     ctrl+wheel, so only one of the two zooms at a time.
+  - On iPadOS, WebKit passes a trackpad pinch to the page in neither form
+    (pinch-as-wheel is macOS only). The pencil plugin adds a
+    `UIPinchGestureRecognizer` limited to indirect-pointer input
+    (`TrackpadPinch.swift`). It hands each step to
+    `window.__trackpadPinch`, which zooms the canvas. It also turns off the
+    web view's own pinch, so a trackpad pinch can't zoom the whole page.
+    Finger pinches are untouched.
 - **`tauri-plugin-browser-view`** shows the in-app browser on iPad. It is a
   WKWebView over the browser modal and presents the share sheet. On macOS the
   browser is a child webview of the main window, which needs Tauri's

@@ -1,6 +1,6 @@
 // Settings: a modal with a sidebar of tabs — Appearance and AI.
 
-import { settings, NODE_FONTS, type AppSettings, type Effort, type NodeFont, type ProviderId } from "../settings/settings";
+import { settings, NODE_FONTS, type AppSettings, type WheelMode, type Effort, type NodeFont, type ProviderId } from "../settings/settings";
 import { THEMES, LIGHT_THEME_IDS, DARK_THEME_IDS, type AppearanceMode } from "../canvas/themes";
 import { ANTHROPIC_MODELS, OPENAI_MODELS, type ModelOption } from "../ai/providers";
 import { h } from "./dom";
@@ -98,6 +98,10 @@ export class SettingsModal {
       h("h3", null, "Canvas"),
       field("Minimap", this.toggle(() => s().showMinimap, (v) => set({ showMinimap: v }))),
       field("Outline panel", this.toggle(() => s().showOutline, (v) => set({ showOutline: v }))),
+      field("Scrolling", this.segmented<WheelMode>(
+        [["zoom", "Zooms"], ["pan", "Pans"]],
+        () => s().wheel, (v) => set({ wheel: v }),
+      ), "What a mouse wheel or a two-finger trackpad swipe does. Hold ⌘ or ⌥ to do the other; ⇧ scrolls sideways. Pinching always zooms."),
     ];
   }
 

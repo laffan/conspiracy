@@ -146,6 +146,9 @@ export class EdgeLayer {
       const touchesSelection = st.selectedIds.has(e.from) || st.selectedIds.has(e.to);
       rec.g.classList.toggle("is-selected", selected);
       rec.g.classList.toggle("is-related", !selected && touchesSelection);
+      const faded = st.isFaded(st.get(e.from)) || st.isFaded(st.get(e.to));
+      rec.g.classList.toggle("is-faded", faded);
+      rec.label.classList.toggle("is-faded", faded);
       const mid = bezier(g, 0.5);
       rec.label.style.transform = `translate(${mid.x}px, ${mid.y}px) translate(-50%, -50%)`;
       if (this.editingLabel !== e.id && rec.label.textContent !== e.label) rec.label.textContent = e.label;

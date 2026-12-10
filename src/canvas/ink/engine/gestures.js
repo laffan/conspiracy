@@ -46,6 +46,16 @@
  *      pinch owns the camera" flag then suppressed two-finger panning
  *      for the life of the canvas. A per-burst reset caps any such
  *      leak at the gesture it happened in.
+ *
+ * CONSPIRACY DELTA:
+ *  C1. `isEnabled` — optional () => boolean. While it returns false a
+ *      new burst is not tracked at all (a burst already under way runs
+ *      to its end). The listeners are on window in the capture phase,
+ *      so without this the recogniser owned every two-finger touch in
+ *      the app whatever the tool: it swallowed the second finger's
+ *      pointerdown and pinched the camera, while the canvas's own
+ *      pointer code went on dragging (and selecting) the node under the
+ *      first finger. Outside pen mode the canvas handles touch itself.
  * ============================================================
  *
  * gestures.js — two-/three-finger tap recogniser + two-finger pan.
@@ -111,6 +121,7 @@ const STALE_ENTRY_MS = 5000;
 
 export function createGestures({
   getRect,
+  isEnabled,       // Conspiracy delta C1: () => boolean
   pointToLocal,    // Hush delta #5: optional (clientPt) => localPt; mirror of stroke.js delta #1
   strokeEngine,
   selectionEngine,
@@ -294,6 +305,7 @@ export function createGestures({
 
   function onPointerDown(e) {
     if (!isTouch(e)) return;
+    if (isEnabled && !isEnabled() && active.size === 0) return;
     const t = now();
     const p = clientToLocal(e);
     const big = (e.width || 0) > MAX_CONTACT_SIZE || (e.height || 0) > MAX_CONTACT_SIZE;

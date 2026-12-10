@@ -14,7 +14,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# "unstable" enables the multiwebview API (Window::add_child) that the
+# in-app browser uses on the desktop (src/browser.rs).
+tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-fs = "2"
 tauri-plugin-http = "2"
 tauri-plugin-dialog = "2"
@@ -22,6 +24,8 @@ tauri-plugin-opener = "2"
 # Apple Pencil double-tap, iPad system chrome, hardware-keyboard focus
 # and ⌘Z routing — ported from Hush (src-tauri/tauri-plugin-pencil).
 tauri-plugin-pencil = { path = "tauri-plugin-pencil" }
+# The in-app browser on iPad: a native WKWebView over the browser modal.
+tauri-plugin-browser-view = { path = "tauri-plugin-browser-view" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

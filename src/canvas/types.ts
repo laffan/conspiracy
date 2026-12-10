@@ -83,6 +83,9 @@ export interface NodeLink {
   label: string;
   /** Set once the AI has expanded it, so the dot reads as used. */
   expanded?: boolean;
+  /** Made to carry a connection drawn from the node itself. With an empty
+   *  label it reads as its targets' titles; it goes when its edges go. */
+  auto?: boolean;
 }
 
 /** Where to read a work. `doi` and the open-access `pdf` / `url` found by
@@ -115,6 +118,26 @@ export interface LineageNode extends ShapeBase {
   ref?: NodeRef;
   /** Set when a lookup found nothing (the node then offers a search). */
   refLookup?: "none";
+  /** A person's photo, found on Wikipedia (freely licensed images only). */
+  portrait?: NodePortrait;
+  /** Set when a portrait lookup found nothing, or the photo was removed. */
+  portraitLookup?: "none";
+  /** Follow-up questions about the node and the AI's answers. */
+  chat?: ChatMessage[];
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface NodePortrait {
+  /** Thumbnail URL on upload.wikimedia.org. */
+  src: string;
+  /** The Wikipedia article it came from. */
+  page: string;
+  /** Its file page, which carries author and licence. */
+  credit?: string;
 }
 
 export interface NoteShape extends ShapeBase {

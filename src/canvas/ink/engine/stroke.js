@@ -1,4 +1,12 @@
 /* ============================================================
+ * CONSPIRACY DELTA:
+ *  C2. `selectGestures` (default true). False turns off every
+ *      hold-to-select: the pen held still no longer turns its stroke
+ *      into a lasso, and in pencil-only mode a finger (or a resting
+ *      palm) held still no longer starts a marquee. Writing and
+ *      selecting are separate actions: the Pencil writes, a finger
+ *      pans, and the Lasso sub-tool or the Select tool selects.
+ * ============================================================
  * HUSH FORK DELTA LOG (vs. temp-drawing-demo reference):
  *   1. createStrokeEngine({ pointToLocal }) — optional resolver for
  *      world-space pointer coords (CSS-transformed wrapper hosts).
@@ -178,6 +186,10 @@ const isIOS =
   (/Macintosh/.test(ua) && 'ontouchend' in document);
 
 const LONG_PRESS_MS_DEFAULT = 500;
+// Conspiracy delta C2: with selectGestures off, a finger's hold timer is
+// still armed (the pan promotion in onPointerMove keys off it) but never
+// comes due in practice: the largest delay setTimeout accepts.
+const HOLD_NEVER_MS = 2147483647;
 const LONG_PRESS_MOVE_THRESHOLD_2 = 16; // 4px
 // Hush delta #33: finger drift (CLIENT px, squared) that promotes a
 // pencil-only finger contact into a rectangle marquee. 8 px matches the
@@ -223,6 +235,7 @@ export function createStrokeEngine({
   onStrokesSliced,
   onBrushAtlasLoaded,
   onLayersChanged,
+  selectGestures = true, // Conspiracy delta C2: false = no hold-to-select of any kind
 }) {
   // Hush delta #1: when the pointer target lives inside a CSS-transformed
   // wrapper (our case — Pivot B), raw clientX/clientY minus the element's
@@ -669,7 +682,7 @@ export function createStrokeEngine({
       const fp = getPoint(e);
       state.fingerHoldPointer = e.pointerId;
       state.fingerHoldClient = { x: e.clientX, y: e.clientY };
-      armLongPress(fp, e.pointerId, onFingerPan ? FINGER_HOLD_MS : state.longPressMs);
+      armLongPress(fp, e.pointerId, !selectGestures ? HOLD_NEVER_MS : onFingerPan ? FINGER_HOLD_MS : state.longPressMs);
       return;
     }
     if (e.button !== undefined && e.button !== 0) return;
@@ -726,7 +739,8 @@ export function createStrokeEngine({
     state.activePointerId = e.pointerId;
     state.suppressedPointerId = null;
     state.dirty = true;
-    armLongPress(p, e.pointerId);
+    // Conspiracy delta C2: the pen only writes — held still, it is not a lasso.
+    if (selectGestures) armLongPress(p, e.pointerId);
     if (state.tool === 'erase' || state.tool === 'slice') {
       svg.classList.add('erasing');
       // Snapshot for the diff. Both erase and slice use the same session

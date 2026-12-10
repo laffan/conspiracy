@@ -23,6 +23,8 @@ import { createDrawingLayer, type DrawingLayer } from "./ink/drawing-layer";
 import type { ShimState } from "./ink/sync-shim-types";
 import { installPointer } from "./pointer";
 import { FieldEditor } from "./editing";
+import { LineageView } from "./lineage";
+import { installSelectionLink } from "./selection-link";
 
 export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 4;
@@ -39,6 +41,11 @@ export interface BoardHooks {
   suggestLabel(edgeId: string): void;
   /** The Source button: set or look up a node's DOI / PDF. */
   editRef(nodeId: string, at: Point): void;
+  /** A follow-up question typed under a node's summary. */
+  askNode(nodeId: string, question: string): void;
+  clearChat(nodeId: string): void;
+  /** Take a person's photo off (it is not looked up again). */
+  removePortrait(nodeId: string): void;
   /** A web address or DOI pasted onto a selected node. */
   pasteRef(nodeId: string, text: string): boolean;
   toast(message: string): void;
@@ -52,6 +59,9 @@ export class Board {
   readonly nodes: NodeLayer;
   readonly edges: EdgeLayer;
   readonly editor: FieldEditor;
+  readonly lineage: LineageView;
+  /** What a wheel / two-finger swipe does (Settings → Appearance). */
+  wheelMode: "zoom" | "pan" = "zoom";
   ink: DrawingLayer | null = null;
   theme: CanvasTheme;
   pencilOnly = false;
@@ -83,6 +93,7 @@ export class Board {
     this.edges = new EdgeLayer(this.world, state);
     this.nodes = new NodeLayer(this.world, state);
     this.editor = new FieldEditor(this);
+    this.lineage = new LineageView(this);
 
     this.cleanup.push(state.onChange((keys) => {
       if (keys.includes("tool") || keys.includes("drawingSubTool")) this.applyTool();
@@ -92,6 +103,7 @@ export class Board {
     state.touchPanHandler = (phase, _id, x, y) => this.touchPan(phase, x, y);
 
     this.cleanup.push(installPointer(this));
+    this.cleanup.push(installSelectionLink(this));
     const ro = new ResizeObserver(() => this.invalidate(["viewport"]));
     ro.observe(this.root);
     this.cleanup.push(() => ro.disconnect());
@@ -137,6 +149,11 @@ export class Board {
     }
   }
 
+  /** The ink layer is panning or pinching with fingers. */
+  touchGestureActive(): boolean {
+    return this.panStart != null || this.pinchStart != null;
+  }
+
   setPencilOnly(on: boolean): void {
     this.pencilOnly = on;
     this.ink?.setPencilOnly(on);
@@ -180,7 +197,7 @@ export class Board {
     this.dirty = new Set();
     const has = (...k: string[]) => k.some((x) => keys.has(x));
     if (has("shapes", "selectedIds", "busy", "edges", "theme")) this.nodes.sync();
-    if (has("shapes", "edges", "selectedIds", "sizes", "theme")) this.edges.render();
+    if (has("shapes", "edges", "selectedIds", "sizes", "theme", "busy")) this.edges.render();
     if (has("camera", "viewport")) this.applyCamera();
     for (const fn of this.renderListeners) fn(keys);
   }
@@ -193,7 +210,6 @@ export class Board {
     while (step < 12) step *= 2;
     this.root.style.backgroundSize = `${step}px ${step}px`;
     this.root.style.backgroundPosition = `${c.x}px ${c.y}px`;
-    this.root.style.setProperty("--zoom", String(c.zoom));
     this.ink?.setCamera(c);
   }
 
@@ -416,7 +432,13 @@ export class Board {
       const { w, h } = isBox(s) ? boxSize(s) : { w: 0, h: 0 };
       return { id, w, h };
     });
-    const pos = layeredLayout(inputs, st.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), { roots });
+    // Each connection's port: the link row it leaves from, as measured.
+    const edges = st.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => {
+      const from = st.get(e.from);
+      const p = from && isBox(from) ? this.edges.sourcePoint(e.from, e.fromLink) : null;
+      return { from: e.from, to: e.to, sy: p && from && isBox(from) ? p.y - from.position.y : undefined };
+    });
+    const pos = layeredLayout(inputs, edges, { roots });
     const anchorId = roots.find((r) => ids.has(r)) ?? inputs[0].id;
     const anchor = st.get(anchorId) as Shape & { position: Point };
     const lp = pos.get(anchorId)!;
@@ -442,17 +464,33 @@ export class Board {
     const sel = st.selectedShapes();
     if (sel.length === 0) return;
     const idMap = new Map<string, string>();
+    const linkMap = new Map<string, string>();
     for (const s of sel) idMap.set(s.id, generateId(s.type[0]));
+    // Connections leaving the selection to outside nodes stay behind, so
+    // the rows that carried only those are not copied.
+    const internal = new Set(st.edges.filter((e) => idMap.has(e.from) && idMap.has(e.to)).map((e) => e.fromLink));
+    const external = new Set(st.edges.filter((e) => idMap.has(e.from) && !idMap.has(e.to)).map((e) => e.fromLink));
     const copies = sel.map((s) => {
       const c = moveShape({ ...s, id: idMap.get(s.id)! } as Shape, 24, 24);
       if (c.parentId && idMap.has(c.parentId)) c.parentId = idMap.get(c.parentId);
-      if (c.type === "node") c.links = c.links.map((l) => ({ ...l, id: generateId("l") }));
+      if (c.type === "node") {
+        c.links = c.links
+          .filter((l) => !(l.auto && !l.label && external.has(l.id) && !internal.has(l.id)))
+          .map((l) => {
+            const id = generateId("l");
+            linkMap.set(l.id, id);
+            return { ...l, id };
+          });
+      }
       return c;
     });
     st.addShapes(copies, { select: true });
     st.addEdges(st.edges
-      .filter((e) => idMap.has(e.from) && idMap.has(e.to) && !e.fromLink)
-      .map((e) => ({ ...e, id: generateId("e"), from: idMap.get(e.from)!, to: idMap.get(e.to)! })));
+      .filter((e) => idMap.has(e.from) && idMap.has(e.to))
+      .map((e) => ({
+        ...e, id: generateId("e"), from: idMap.get(e.from)!, to: idMap.get(e.to)!,
+        fromLink: e.fromLink ? linkMap.get(e.fromLink) : undefined,
+      })));
     st.recordHistory();
   }
 
@@ -509,6 +547,7 @@ export class Board {
   }
 
   destroy(): void {
+    this.lineage.close();
     for (const fn of this.cleanup) fn();
     this.ink?.destroy();
     this.nodes.destroy();

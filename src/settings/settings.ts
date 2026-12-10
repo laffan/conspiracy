@@ -22,6 +22,8 @@ export interface AISettings {
   expandCount: number;
   /** Look up DOIs and open-access PDFs for works (Crossref, OpenAlex). */
   findSources: boolean;
+  /** Look up photos of people on Wikipedia. */
+  findPortraits: boolean;
   /** Optional free OpenAlex API key (enables its title search). */
   openalexKey: string;
 }
@@ -41,8 +43,13 @@ export interface AppSettings {
   outlineWidth: number;
   /** Node kinds hidden in the outline. */
   outlineHiddenKinds: string[];
+  /** What scrolling (a mouse wheel or a two-finger trackpad swipe) does to
+   *  the canvas. Pinching always zooms. */
+  wheel: WheelMode;
   ai: AISettings;
 }
+
+export type WheelMode = "zoom" | "pan";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   appearance: "auto",
@@ -57,6 +64,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showOutline: false,
   outlineWidth: 280,
   outlineHiddenKinds: [],
+  wheel: "zoom",
   ai: {
     provider: "anthropic",
     anthropicKey: "",
@@ -68,6 +76,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxDepth: 5,
     expandCount: 3,
     findSources: true,
+    findPortraits: true,
     openalexKey: "",
   },
 };

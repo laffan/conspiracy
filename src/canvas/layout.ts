@@ -1,10 +1,18 @@
 // Layout for lineage graphs.
 //
-// `layeredLayout` is a small Sugiyama-style pass: each node's layer is its
-// distance from the roots, layers run left → right, nodes within a layer
-// are ordered by the average position of their parents (to cut crossings)
-// and then pulled toward their parents' height with overlaps pushed apart.
-// A lineage is a DAG, so a node with two parents sits between them.
+// `layeredLayout` is a child-first tidy tree laid on its side:
+// - Columns are generations: a node's column is its distance from the
+//   roots, and columns run left → right.
+// - Each node keeps the parent that reached it first (the others stay as
+//   extra connections) and its children are ordered by the link row their
+//   connection leaves from, so the tree's own connections never cross.
+// - Subtrees are laid out before their parents. A child is placed with its
+//   middle level with the link row it hangs from, so a lone child's
+//   connection is straight. Siblings that would overlap are pushed apart
+//   only as far as their outlines require, column by column, and the group
+//   is then centred on the rows it hangs from, so a fan is symmetric.
+// - A parent therefore gets as much room as its descendants need, and the
+//   gap between two families is wider than the gap between siblings.
 //
 // `placeColumn` puts freshly generated nodes in a column beside their
 // source, nudged clear of anything already on the board.
@@ -18,129 +26,159 @@ export interface LayoutInput {
   h: number;
 }
 
+export interface LayoutEdge {
+  from: string;
+  to: string;
+  /** Where the connection leaves its source, measured from the source's
+   *  top (its link row); the source's middle when unknown. */
+  sy?: number;
+}
+
 export interface LayoutOptions {
   gapX?: number;
+  /** Between siblings. */
   gapY?: number;
+  /** Between nodes of different families in the same column. */
+  familyGap?: number;
   /** Preferred roots; otherwise nodes with no incoming edge. */
   roots?: string[];
 }
 
+/** A subtree's outline: for each column, the top and bottom of what it
+ *  holds there, relative to the subtree root's top. */
+type Contour = Map<number, { top: number; bottom: number }>;
+
 export function layeredLayout(
   nodes: LayoutInput[],
-  edges: { from: string; to: string }[],
+  edges: LayoutEdge[],
   opts: LayoutOptions = {},
 ): Map<string, Point> {
   const gapX = opts.gapX ?? 260;
   const gapY = opts.gapY ?? 36;
+  const familyGap = opts.familyGap ?? gapY + 40;
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const order = new Map(nodes.map((n, i) => [n.id, i]));
   const out = new Map<string, Point>();
   if (nodes.length === 0) return out;
 
-  const succ = new Map<string, string[]>();
-  const pred = new Map<string, string[]>();
-  for (const n of nodes) { succ.set(n.id, []); pred.set(n.id, []); }
+  const succ = new Map<string, LayoutEdge[]>();
+  const indeg = new Map<string, number>();
+  for (const n of nodes) { succ.set(n.id, []); indeg.set(n.id, 0); }
   for (const e of edges) {
     if (!byId.has(e.from) || !byId.has(e.to) || e.from === e.to) continue;
-    succ.get(e.from)!.push(e.to);
-    pred.get(e.to)!.push(e.from);
+    succ.get(e.from)!.push(e);
+    indeg.set(e.to, indeg.get(e.to)! + 1);
   }
+  const port = (e: LayoutEdge) => e.sy ?? byId.get(e.from)!.h / 2;
+  // Children in the order their connections leave the parent.
+  for (const list of succ.values()) list.sort((a, b) => port(a) - port(b) || order.get(a.to)! - order.get(b.to)!);
 
-  // Layers by BFS distance from the roots; anything unreachable starts a
-  // new root of its own.
+  // Generations and the spanning tree, breadth first from the roots.
   const layer = new Map<string, number>();
+  const kids = new Map<string, LayoutEdge[]>();
   let roots = (opts.roots ?? []).filter((id) => byId.has(id));
-  if (roots.length === 0) roots = nodes.filter((n) => pred.get(n.id)!.length === 0).map((n) => n.id);
+  if (roots.length === 0) roots = nodes.filter((n) => indeg.get(n.id) === 0).map((n) => n.id);
   if (roots.length === 0) roots = [nodes[0].id];
-  const bfs = (starts: string[]) => {
-    const q = [...starts];
-    for (const r of starts) if (!layer.has(r)) layer.set(r, 0);
+  const treeRoots: string[] = [];
+  const bfs = (start: string) => {
+    if (layer.has(start)) return;
+    layer.set(start, 0);
+    treeRoots.push(start);
+    const q = [start];
     while (q.length) {
       const id = q.shift()!;
-      const l = layer.get(id)!;
-      for (const c of succ.get(id)!) {
-        if (!layer.has(c)) { layer.set(c, l + 1); q.push(c); }
+      const mine: LayoutEdge[] = [];
+      for (const e of succ.get(id)!) {
+        if (layer.has(e.to)) continue;
+        layer.set(e.to, layer.get(id)! + 1);
+        mine.push(e);
+        q.push(e.to);
       }
+      kids.set(id, mine);
     }
   };
-  bfs(roots);
-  for (const n of nodes) if (!layer.has(n.id)) bfs([n.id]);
+  for (const r of roots) bfs(r);
+  for (const n of nodes) bfs(n.id);
 
-  const layers: string[][] = [];
+  // Bottom-up: each subtree's relative positions (tops, relative to its
+  // root's top) and outline.
+  const rel = new Map<string, Map<string, number>>();
+  const contourOf = new Map<string, Contour>();
+  const merge = (into: Contour, c: Contour, dy: number) => {
+    for (const [l, r] of c) {
+      const cur = into.get(l);
+      const top = r.top + dy, bottom = r.bottom + dy;
+      into.set(l, cur ? { top: Math.min(cur.top, top), bottom: Math.max(cur.bottom, bottom) } : { top, bottom });
+    }
+  };
+  /** Least shift of `lower` so it clears `upper` in every shared column. */
+  const clearance = (upper: Contour, lower: Contour, siblingLayer: number) => {
+    let need = -Infinity;
+    for (const [l, r] of lower) {
+      const u = upper.get(l);
+      if (!u) continue;
+      need = Math.max(need, u.bottom + (l === siblingLayer ? gapY : familyGap) - r.top);
+    }
+    return need;
+  };
+  const visit = (id: string) => {
+    const n = byId.get(id)!;
+    const l = layer.get(id)!;
+    const positions = new Map<string, number>([[id, 0]]);
+    const contour: Contour = new Map([[l, { top: 0, bottom: n.h }]]);
+    const children = kids.get(id) ?? [];
+    for (const e of children) visit(e.to);
+    if (children.length) {
+      // Ideal offsets: each child's middle level with its port.
+      const ideal = children.map((e) => port(e) - byId.get(e.to)!.h / 2);
+      const placed: number[] = [];
+      const block: Contour = new Map();
+      children.forEach((e, i) => {
+        const c = contourOf.get(e.to)!;
+        let dy = ideal[i];
+        if (i > 0) dy = Math.max(dy, clearance(block, c, l + 1));
+        placed.push(dy);
+        merge(block, c, dy);
+      });
+      // Centre the family on its ports: undo the mean push.
+      const shift = placed.reduce((s, dy, i) => s + (ideal[i] - dy), 0) / placed.length;
+      children.forEach((e, i) => {
+        const dy = placed[i] + shift;
+        for (const [k, v] of rel.get(e.to)!) positions.set(k, v + dy);
+        merge(contour, contourOf.get(e.to)!, dy);
+      });
+    }
+    rel.set(id, positions);
+    contourOf.set(id, contour);
+  };
+  for (const r of treeRoots) visit(r);
+
+  // Separate trees stack down the page, each clear of the one above.
+  const y = new Map<string, number>();
+  const all: Contour = new Map();
+  let first = true;
+  for (const r of treeRoots) {
+    const c = contourOf.get(r)!;
+    const dy = first ? 0 : clearance(all, c, -1);
+    first = false;
+    for (const [k, v] of rel.get(r)!) y.set(k, v + (Number.isFinite(dy) ? dy : 0));
+    merge(all, c, Number.isFinite(dy) ? dy : 0);
+  }
+
+  // x by column: each as wide as its widest node.
+  const width: number[] = [];
   for (const n of nodes) {
     const l = layer.get(n.id)!;
-    (layers[l] ??= []).push(n.id);
+    width[l] = Math.max(width[l] ?? 0, n.w);
   }
-
-  // Crossing reduction: order by parents' barycenter, a few sweeps.
-  const index = new Map<string, number>();
-  layers.forEach((ids) => ids.forEach((id, i) => index.set(id, i)));
-  for (let sweep = 0; sweep < 4; sweep++) {
-    for (let l = 1; l < layers.length; l++) {
-      const ids = layers[l];
-      if (!ids) continue;
-      const bary = (id: string) => {
-        const ps = pred.get(id)!.filter((p) => (layer.get(p) ?? 0) < l);
-        if (ps.length === 0) return index.get(id)!;
-        return ps.reduce((s, p) => s + index.get(p)!, 0) / ps.length;
-      };
-      ids.sort((a, b) => bary(a) - bary(b));
-      ids.forEach((id, i) => index.set(id, i));
-    }
-  }
-
-  // x by layer: each column as wide as its widest node.
-  let x = 0;
   const colX: number[] = [];
-  for (let l = 0; l < layers.length; l++) {
+  let x = 0;
+  for (let l = 0; l < width.length; l++) {
     colX[l] = x;
-    const ids = layers[l] ?? [];
-    x += Math.max(0, ...ids.map((id) => byId.get(id)!.w)) + gapX;
+    x += (width[l] ?? 0) + gapX;
   }
 
-  // y: first layer stacked and centred on 0; later layers pulled toward
-  // their parents' centres, then de-overlapped.
-  const cy = new Map<string, number>();
-  const stack = (ids: string[], desired: Map<string, number>) => {
-    // Pack in order, each at its desired centre or just below the previous.
-    const placed: { id: string; top: number; h: number }[] = [];
-    let cursor = -Infinity;
-    for (const id of ids) {
-      const h = byId.get(id)!.h;
-      const top = Math.max(desired.get(id)! - h / 2, cursor);
-      placed.push({ id, top, h });
-      cursor = top + h + gapY;
-    }
-    // Shift the block so its mean displacement is zero.
-    const shift = placed.reduce((s, p) => s + (desired.get(p.id)! - (p.top + p.h / 2)), 0) / Math.max(1, placed.length);
-    for (const p of placed) cy.set(p.id, p.top + p.h / 2 + shift);
-  };
-  for (let l = 0; l < layers.length; l++) {
-    const ids = layers[l] ?? [];
-    const desired = new Map<string, number>();
-    if (l === 0) {
-      const total = ids.reduce((s, id) => s + byId.get(id)!.h, 0) + gapY * Math.max(0, ids.length - 1);
-      let top = -total / 2;
-      for (const id of ids) {
-        const h = byId.get(id)!.h;
-        desired.set(id, top + h / 2);
-        top += h + gapY;
-      }
-    } else {
-      let fallback = 0;
-      for (const id of ids) {
-        const ps = pred.get(id)!.filter((p) => cy.has(p));
-        const v = ps.length ? ps.reduce((s, p) => s + cy.get(p)!, 0) / ps.length : fallback;
-        desired.set(id, v);
-        fallback = v + byId.get(id)!.h + gapY;
-      }
-    }
-    stack(ids, desired);
-  }
-
-  for (const n of nodes) {
-    const l = layer.get(n.id)!;
-    out.set(n.id, { x: colX[l], y: cy.get(n.id)! - n.h / 2 });
-  }
+  for (const n of nodes) out.set(n.id, { x: colX[layer.get(n.id)!], y: y.get(n.id)! });
   return out;
 }
 

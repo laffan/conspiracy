@@ -31,6 +31,7 @@ import { chooseFrom } from "./ui/popover";
 import { h } from "./ui/dom";
 import { I } from "./ui/icons";
 import { initPencilBridge } from "./platform/pencil";
+import { installTooltips } from "./ui/tooltip";
 import { RefController } from "./refs/controller";
 import { parseRefInput } from "./refs/references";
 import { KIND_LABELS } from "./canvas/kinds";
@@ -60,6 +61,9 @@ async function boot(): Promise<void> {
     suggestLabel: (id) => { void ai.labelConnection(id, true); },
     chooseKind: (id, at) => { void chooseKind(id, at); },
     editRef: (id, at) => { void refs.edit(id, at); },
+    removePortrait: (id) => refs.removePortrait(id),
+    askNode: (id, q) => { void ai.ask(id, q); },
+    clearChat: (id) => ai.clearChat(id),
     pasteRef: (id, text) => {
       const ref = parseRefInput(text);
       if (!ref) return false;
@@ -79,7 +83,7 @@ async function boot(): Promise<void> {
     if (!v || !state.getNode(id)) return;
     state.patchShape<LineageNode>(id, { kind: v === "other" ? undefined : (v as LineageNode["kind"]) });
     state.recordHistory();
-    if (v === "work") refs.find([id]);
+    if (v === "work" || v === "person") refs.find([id]);
   }
 
   const projects = new ProjectController(state);
@@ -156,6 +160,7 @@ async function boot(): Promise<void> {
     theme = settings.theme();
     applyAppearance(s, theme);
     board.setTheme(theme);
+    board.wheelMode = s.wheel === "pan" ? "pan" : "zoom";
     minimap.setVisible(s.showMinimap);
     outline.setVisible(s.showOutline);
     outlineBtn.classList.toggle("is-active", s.showOutline);
@@ -195,6 +200,7 @@ async function boot(): Promise<void> {
   installClipboard(board);
   initPencilBridge(board);
   if (__TARGET__ === "app") installHistoryKeys();
+  installTooltips();
 
   await projects.boot();
   // Exposed for debugging and the browser tests.

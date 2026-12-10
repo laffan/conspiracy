@@ -1,9 +1,10 @@
 // The fetch the AI SDKs and the reference lookups use. Inside Tauri
 // requests go through the Rust side (@tauri-apps/plugin-http), which has no
 // CORS and no webview origin to worry about; its scope is limited to the
-// hosts in src-tauri/capabilities/default.json (the two AI APIs, Crossref
-// and OpenAlex). In the browser it is plain fetch: all four allow direct
-// browser calls (the AI APIs when the client opts in).
+// hosts in src-tauri/capabilities/default.json (the two AI APIs, Crossref,
+// OpenAlex, Wikipedia and Wikidata). In the browser it is plain fetch: all
+// of them allow direct browser calls (the AI APIs when the client opts in;
+// Wikimedia with `origin=*`). Portrait images load as plain <img> tags.
 
 import { IS_TAURI } from "./env";
 

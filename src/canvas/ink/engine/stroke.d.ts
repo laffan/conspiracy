@@ -33,6 +33,8 @@ export function createStrokeEngine(opts: {
    *  `onFingerDragSelect` instead. */
   onFingerPan?: (evt: { phase: "start" | "move" | "end"; pointerId: number; clientX: number; clientY: number }) => void;
   onLongPress?: (e: { pointerId: number; point: { x: number; y: number } }) => void;
+  /** Conspiracy delta C2: false turns off hold-to-select (pen and finger). */
+  selectGestures?: boolean;
   onStrokeAdded?: (stroke: any, index: number) => void;
   onStrokesRemoved?: (removed: { stroke: any; index: number }[]) => void;
   onStrokesTransformed?: (entries: { id: number; before: any; after: any }[]) => void;

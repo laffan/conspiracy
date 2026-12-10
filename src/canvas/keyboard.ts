@@ -105,6 +105,11 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
       case "T":
         board.tidy();
         return;
+      case "L": {
+        const sel = st.selectedShapes();
+        if (sel.length === 1 && sel[0].type === "node") board.lineage.open(sel[0].id);
+        return;
+      }
     }
     switch (k.toLowerCase()) {
       case "v": st.setTool("select"); return;

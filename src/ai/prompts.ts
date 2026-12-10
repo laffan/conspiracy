@@ -124,3 +124,34 @@ export function labelPrompt(st: BoardState, fromId: string, toId: string): strin
   };
   return `Label the connection from:\n  ${text(a)}\nto:\n  ${text(b)}\n\nGive one or two lowercase words that read naturally as "<source> <label> <target>".`;
 }
+
+/** System prompt for a node's follow-up chat: how to answer, and the node
+ *  with its surroundings on the map. */
+export function chatSystem(st: BoardState, node: LineageNode, subject: string): string {
+  const chain = ancestry(st, node.id).map(describe).join(" → ");
+  const title = (id: string) => st.getNode(id)?.title || "(untitled)";
+  const into = st.incoming(node.id).filter((e) => st.getNode(e.from))
+    .map((e) => `- ${title(e.from)} —${e.label || "?"}→ (this node)`);
+  const out = st.outgoing(node.id).filter((e) => st.getNode(e.to))
+    .map((e) => `- (this node) —${e.label || "?"}→ ${title(e.to)}`);
+  const others = st.nodes().filter((n) => n.id !== node.id).slice(0, 120).map(describe);
+  const ref = node.ref?.doi ? `DOI: ${node.ref.doi}\n` : "";
+  return `You answer a researcher's follow-up questions about one node of their map of a conceptual lineage (how ideas, people, works, theories, movements, events and institutions connect).
+
+How to answer:
+- Plain prose, no Markdown headings or bold. Use a short list only when the question asks for several items.
+- Concise: usually two to five sentences, at most about 180 words unless the researcher asks for more.
+- Be accurate. Say when something is uncertain, contested or interpretive. Never invent sources, quotations, page numbers, dates or DOIs; name a work only when you are confident it exists, with its author and year.
+- Answer about this node in the context of the map, and mention a connection to another node on the map when it helps.
+
+${subject ? `The map started from: ${subject}\n` : ""}Path to the node: ${chain}
+The node: ${describe(node)}
+${node.summary ? `Summary: ${node.summary}\n` : ""}${node.creators ? `Creators: ${node.creators}\n` : ""}${ref}
+Connections into it:
+${into.join("\n") || "(none)"}
+
+Connections out of it:
+${out.join("\n") || "(none)"}
+
+Other nodes on the map: ${others.join("; ") || "(none)"}`;
+}

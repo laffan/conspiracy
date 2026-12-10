@@ -10,10 +10,13 @@
 import type { Board } from "./board";
 import type { AreaShape, Edge, ImageShape, LineageNode, NoteShape, Point, Shape } from "./types";
 import { DEFAULT_NODE_WIDTH } from "./types";
-import { openExternal } from "../platform/open";
+import { openLink } from "../ui/browser";
+import { copyText } from "../platform/clipboard";
+import { I } from "../ui/icons";
 import { generateId, getShapeBounds, pointInBounds } from "./utils";
 import { collectShapesInPolygon, rectPolygon } from "./selection-region";
 import { isPrimaryMod } from "../platform/env";
+import { fitChatInput } from "./node-view";
 
 const SLOP_MOUSE = 4;
 const SLOP_TOUCH = 9;
@@ -33,7 +36,9 @@ type Target =
   | { t: "edge"; edgeId: string; label: boolean }
   | { t: "kind"; id: string }
   | { t: "ui" }
-  | { t: "editing" };
+  | { t: "editing" }
+  /** Text that can be selected in place (chat; a selected node's summary). */
+  | { t: "text"; id: string; field?: string };
 
 interface Mods { shift: boolean; alt: boolean; mod: boolean }
 
@@ -46,12 +51,16 @@ interface Press {
   world0: Point;
   mods: Mods;
   wasSelected: boolean;
+  /** The selection when the finger went down: a second finger arriving
+   *  turns this into a pinch, and the pinch must not leave anything
+   *  selected that the first finger's press or drag picked up. */
+  sel0: Set<string>;
 }
 
 type Gesture =
   | Press
-  | { kind: "drag"; pointerId: number; world0: Point; snapshot: Map<string, Shape>; ids: Set<string>; inkIds: Set<string> | null; dx: number; dy: number }
-  | { kind: "marquee"; pointerId: number; world0: Point; additive: boolean; base: Set<string>; el: HTMLDivElement; x0: number; y0: number }
+  | { kind: "drag"; pointerId: number; pointerType: string; sel0: Set<string>; world0: Point; snapshot: Map<string, Shape>; ids: Set<string>; inkIds: Set<string> | null; dx: number; dy: number }
+  | { kind: "marquee"; pointerId: number; pointerType: string; sel0: Set<string>; world0: Point; additive: boolean; base: Set<string>; el: HTMLDivElement; x0: number; y0: number }
   | { kind: "pan"; pointerId: number; x0: number; y0: number; cam: { x: number; y: number; zoom: number } }
   | { kind: "connect"; pointerId: number; from: string; fromLink?: string; hover: HTMLElement | null }
   | { kind: "resize"; pointerId: number; id: string; handle: string; world0: Point; start: Shape }
@@ -63,6 +72,7 @@ export function installPointer(board: Board): () => void {
   let gesture: Gesture | null = null;
   let lastTap: { t: number; x: number; y: number; type: string; target: Target } | null = null;
   let linkTimer: number | null = null;
+  let dropShift = false;
 
   // ---------- classification ----------
 
@@ -71,6 +81,13 @@ export function installPointer(board: Board): () => void {
     if (!el) return { t: "empty" };
     if (el.closest("[contenteditable=true], [contenteditable=plaintext-only]")) return { t: "editing" };
     if (el.closest("button, input, select, textarea, .cn-popover, .cn-ui")) return { t: "ui" };
+    // Chat text, and the summary of the only selected node, select like
+    // text, so a phrase can be made into a link (selection-link.ts).
+    const textHost = el.closest<HTMLElement>(".cn-chat-log, .cn-node.is-selected .cn-summary:not(.is-empty)");
+    if (textHost && st.selectedIds.size === 1) {
+      const id = textHost.closest<HTMLElement>(".cn-shape")?.dataset.id;
+      if (id) return { t: "text", id, field: textHost.classList.contains("cn-summary") ? "summary" : undefined };
+    }
     const edgeEl = el.closest<HTMLElement | SVGElement>("[data-edge]");
     if (edgeEl) return { t: "edge", edgeId: edgeEl.dataset.edge!, label: edgeEl.classList.contains("cn-edge-label") };
     const shapeEl = el.closest<HTMLElement>(".cn-shape");
@@ -122,6 +139,9 @@ export function installPointer(board: Board): () => void {
 
   function onDown(e: PointerEvent): void {
     if (e.button === 2) return;
+    // The ink layer owns pen-mode input, finger pans and pinches included
+    // (it moves the camera itself); its events bubble through here.
+    if (st.tool === "pen" && !board.spaceHeld && e.target instanceof Node && board.inkHost.contains(e.target)) return;
     if (e.pointerType === "touch") {
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size >= 2) {
@@ -129,9 +149,28 @@ export function installPointer(board: Board): () => void {
         return;
       }
     }
-    // The ink layer owns pen-mode input; its events bubble through here.
-    if (st.tool === "pen" && !board.spaceHeld && e.target instanceof Node && board.inkHost.contains(e.target)) return;
     let target = classify(e.target);
+    // Fingers and the Pencil still drag a summary's node (on iPad, tap the
+    // summary to edit it and select from there); the chat always selects.
+    if (target.t === "text" && target.field && e.pointerType !== "mouse") {
+      target = { t: "shape", id: target.id, field: target.field };
+    }
+    if (target.t === "text") {
+      if (board.editor.active) board.editor.commit();
+      // A press that selected nothing is a click: edit the summary there,
+      // as a click on a selected node's field always has.
+      if (target.field) {
+        const { id, field } = target;
+        const at = { x: e.clientX, y: e.clientY };
+        window.addEventListener("pointerup", (u) => {
+          if (Math.hypot(u.clientX - at.x, u.clientY - at.y) > 4) return;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+          board.editor.start(id, field, { caret: at });
+        }, { once: true });
+      }
+      return;
+    }
     if (target.t === "ui" || target.t === "editing") return;
     if (gesture) return;
     if (board.editor.active) board.editor.commit();
@@ -163,6 +202,7 @@ export function installPointer(board: Board): () => void {
       x0: e.clientX, y0: e.clientY, world0,
       mods: { shift: e.shiftKey, alt: e.altKey, mod: isPrimaryMod(e) },
       wasSelected: id != null && st.selectedIds.has(id),
+      sel0: new Set(st.selectedIds),
     };
   }
 
@@ -234,7 +274,7 @@ export function installPointer(board: Board): () => void {
           const additive = g.mods.shift || g.mods.mod;
           if (!additive) st.clearSelection();
           gesture = {
-            kind: "marquee", pointerId: g.pointerId, world0: g.world0, additive,
+            kind: "marquee", pointerId: g.pointerId, pointerType: g.pointerType, sel0: g.sel0, world0: g.world0, additive,
             base: new Set(st.selectedIds), el: overlayRect("cn-marquee"), x0: g.x0, y0: g.y0,
           };
         }
@@ -246,7 +286,8 @@ export function installPointer(board: Board): () => void {
         startConnect(g, t.id);
         return;
       case "shape": case "link": case "kind":
-        startDrag(g, t.id, e.altKey || g.mods.alt);
+        // ⌘ (or ⌥) held: the node moves on its own, its children stay.
+        startDrag(g, t.id, e.altKey || g.mods.alt || g.mods.mod || isPrimaryMod(e));
         return;
       default:
         gesture = null;
@@ -264,7 +305,7 @@ export function installPointer(board: Board): () => void {
     const snapshot = new Map<string, Shape>();
     for (const s of st.shapes) if (ids.has(s.id) && !inkIds?.has(s.id)) snapshot.set(s.id, s);
     root.classList.add("is-dragging");
-    gesture = { kind: "drag", pointerId: g.pointerId, world0: g.world0, snapshot, ids, inkIds, dx: 0, dy: 0 };
+    gesture = { kind: "drag", pointerId: g.pointerId, pointerType: g.pointerType, sel0: g.sel0, world0: g.world0, snapshot, ids, inkIds, dx: 0, dy: 0 };
   }
 
   function startConnect(g: Press, from: string, fromLink?: string): void {
@@ -297,6 +338,7 @@ export function installPointer(board: Board): () => void {
         if (!cancelled) tap(g, e);
         return;
       case "drag":
+        dropShift = e.shiftKey;
         endDrag(g, cancelled);
         return;
       case "marquee":
@@ -343,6 +385,8 @@ export function installPointer(board: Board): () => void {
     if (g.inkIds) board.ink?.endSelectionDrag();
     if (g.dx || g.dy) {
       st.reparent(g.ids);
+      // Nodes it landed on get out of the way (⇧ held: drop on top).
+      if (!dropShift) st.makeRoomFor(g.ids);
       st.recordHistory();
     }
   }
@@ -513,6 +557,12 @@ export function installPointer(board: Board): () => void {
     const g = gesture;
     gesture = null;
     if (g) {
+      if (g.pointerId != null && root.hasPointerCapture(g.pointerId)) root.releasePointerCapture(g.pointerId);
+      // Whatever the first finger selected on its way to becoming a pinch
+      // is put back as it was.
+      if ((g.kind === "press" || g.kind === "drag" || g.kind === "marquee") && g.pointerType === "touch" && !sameSet(g.sel0, st.selectedIds)) {
+        st.setSelection(g.sel0);
+      }
       if (g.kind === "drag") endDrag(g, true);
       else if (g.kind === "marquee" || g.kind === "area") g.el.remove();
       else if (g.kind === "connect") { board.edges.hidePreview(); g.hover?.classList.remove("is-connect-target"); root.classList.remove("is-connecting"); }
@@ -527,7 +577,19 @@ export function installPointer(board: Board): () => void {
     multi = { cam: { ...st.camera }, mid, dist, count: touches.size, t0: performance.now(), moved: false };
   }
 
+  // Each finger's moves arrive as separate events; evaluating on every one
+  // pairs one finger's new position with the other's old one, so the
+  // spread (and the zoom) wobbles. Once per frame both are current.
+  let multiRaf = 0;
   function moveMulti(): void {
+    if (multiRaf) return;
+    multiRaf = requestAnimationFrame(() => {
+      multiRaf = 0;
+      applyMulti();
+    });
+  }
+
+  function applyMulti(): void {
     if (!multi || touches.size < 2) return;
     const { mid, dist } = twoTouches();
     if (Math.hypot(mid.x - multi.mid.x, mid.y - multi.mid.y) > 10 || Math.abs(dist - multi.dist) > 12) multi.moved = true;
@@ -535,6 +597,7 @@ export function installPointer(board: Board): () => void {
   }
 
   function endMulti(): void {
+    if (multiRaf) { cancelAnimationFrame(multiRaf); multiRaf = 0; }
     const m = multi;
     multi = null;
     if (!m || m.moved || performance.now() - m.t0 > 350) return;
@@ -549,8 +612,24 @@ export function installPointer(board: Board): () => void {
     e.preventDefault();
     const r = root.getBoundingClientRect();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-    if (e.ctrlKey || e.metaKey) {
-      board.zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * unit * 0.01));
+    // A trackpad pinch arrives as ctrl+wheel (WebKit and Chromium on macOS):
+    // it always zooms. Otherwise the setting decides, ⌘ / ⌥ swap it, and ⇧
+    // (or a sideways swipe) moves sideways.
+    const pinch = e.ctrlKey;
+    const swap = e.metaKey || e.altKey;
+    const zoom = pinch || (board.wheelMode === "zoom") !== swap;
+    if (zoom && !(e.shiftKey && !pinch)) {
+      if (pinch) lastWheelPinch = performance.now();
+      // A sideways swipe in zoom mode still pans sideways.
+      if (!pinch && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const c = st.camera;
+        board.setCamera({ ...c, x: c.x - e.deltaX * unit });
+        return;
+      }
+      // Pinch deltas are small and fine-grained; wheel notches are ~100px.
+      const k = pinch ? 0.01 : 0.0022;
+      const dy = Math.max(-120, Math.min(120, e.deltaY * unit));
+      board.zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-dy * k));
       return;
     }
     const c = st.camera;
@@ -559,25 +638,34 @@ export function installPointer(board: Board): () => void {
     board.setCamera({ ...c, x: c.x - dx * unit, y: c.y - dy * unit });
   }
 
-  // WebKit (macOS Safari / WKWebView) reports trackpad pinches as gesture
-  // events rather than ctrl+wheel.
-  let gestureStart: { cam: { x: number; y: number; zoom: number }; local: Point } | null = null;
+  // WebKit also reports pinches as gesture events: a trackpad pinch
+  // arrives both as these and as ctrl+wheel (handled above), and on iOS a
+  // two-finger touch pinch arrives both as these and as touch pointers
+  // (handled by the multi-touch code, or by the ink layer in pen mode).
+  // Applying more than one of them at once is what made pinching jump, so
+  // gesture events only zoom when nothing else is: no fingers down and no
+  // ctrl+wheel in the last moment. They are always default-prevented, so
+  // the web view itself never zooms. Zoom is applied incrementally around
+  // where the gesture is now, so a pan in between is kept.
+  let lastWheelPinch = -Infinity;
+  let gestureScale = 1;
   function onGestureStart(e: Event): void {
     e.preventDefault();
-    const ge = e as Event & { clientX: number; clientY: number };
-    const r = root.getBoundingClientRect();
-    gestureStart = { cam: { ...st.camera }, local: { x: ge.clientX - r.left, y: ge.clientY - r.top } };
+    gestureScale = 1;
   }
   function onGestureChange(e: Event): void {
     e.preventDefault();
-    if (!gestureStart) return;
-    const scale = (e as Event & { scale: number }).scale;
-    const { cam, local } = gestureStart;
-    board.applyPinch(cam, local, 100, local, 100 * scale);
+    const ge = e as Event & { clientX: number; clientY: number; scale: number };
+    const factor = ge.scale / (gestureScale || 1);
+    gestureScale = ge.scale;
+    if (touches.size > 0 || board.touchGestureActive() || performance.now() - lastWheelPinch < 250) return;
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const r = root.getBoundingClientRect();
+    board.zoomAt({ x: ge.clientX - r.left, y: ge.clientY - r.top }, factor);
   }
   function onGestureEnd(e: Event): void {
     e.preventDefault();
-    gestureStart = null;
+    gestureScale = 1;
   }
 
   // ---------- buttons inside shapes ----------
@@ -594,7 +682,36 @@ export function installPointer(board: Board): () => void {
     switch (btn.dataset.action) {
       case "fill": board.hooks.fillNode(id); return;
       case "set-ref": board.hooks.editRef(id, at); return;
-      case "open-ref": if (btn.dataset.href) void openExternal(btn.dataset.href); return;
+      case "open-portrait": {
+        const p = st.getNode(id)?.portrait;
+        const href = (e.altKey && p?.credit) || p?.page;
+        if (href) openLink(href, st.getNode(id)?.title);
+        return;
+      }
+      case "remove-portrait": board.hooks.removePortrait(id); return;
+      case "chat-send": {
+        const input = shapeEl!.querySelector<HTMLTextAreaElement>(".cn-chat-input");
+        if (input) sendChat(id, input);
+        return;
+      }
+      case "chat-clear": board.hooks.clearChat(id); return;
+      case "open-ref": {
+        const s = st.get(id);
+        if (btn.dataset.href) openLink(btn.dataset.href, s?.type === "node" ? s.title : undefined);
+        return;
+      }
+      case "copy-ref": {
+        const text = btn.dataset.copy;
+        if (!text) return;
+        void copyText(text).then((ok) => {
+          board.hooks.toast(ok ? "DOI link copied" : "Could not copy");
+          if (!ok) return;
+          btn.classList.add("is-done");
+          btn.innerHTML = I.check;
+          window.setTimeout(() => { btn.classList.remove("is-done"); btn.innerHTML = I.copy; }, 1300);
+        });
+        return;
+      }
       case "expand-node": board.hooks.expandNode(id, isPrimaryMod(e), at); return;
       case "add-link": {
         const linkId = generateId("l");
@@ -606,13 +723,41 @@ export function installPointer(board: Board): () => void {
       case "remove-link": {
         const linkId = btn.closest<HTMLElement>(".cn-link")?.dataset.link;
         if (!linkId) return;
+        // The row is where its connections leave from: they go with it.
+        st.removeEdges(st.edges.filter((ed) => ed.fromLink === linkId).map((ed) => ed.id));
         st.patchShape<LineageNode>(id, (n) => ({ ...n, links: n.links.filter((l) => l.id !== linkId) }));
-        // Keep the connections; they now leave from the node itself.
-        for (const ed of st.edges) if (ed.fromLink === linkId) st.patchEdge(ed.id, { fromLink: undefined });
         st.recordHistory();
         return;
       }
     }
+  }
+
+  // ---------- follow-up chat box ----------
+
+  function sendChat(id: string, input: HTMLTextAreaElement): void {
+    const q = input.value.trim();
+    if (!q || input.disabled) return;
+    input.value = "";
+    fitChatInput(input);
+    board.hooks.askNode(id, q);
+  }
+
+  function onChatKey(e: KeyboardEvent): void {
+    const input = e.target instanceof HTMLTextAreaElement && e.target.classList.contains("cn-chat-input") ? e.target : null;
+    if (!input) return;
+    e.stopPropagation();
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      const id = input.closest<HTMLElement>(".cn-shape")?.dataset.id;
+      if (id) sendChat(id, input);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      input.blur();
+    }
+  }
+
+  function onChatInput(e: Event): void {
+    if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("cn-chat-input")) fitChatInput(e.target);
   }
 
   // ---------- overlay helpers ----------
@@ -645,7 +790,11 @@ export function installPointer(board: Board): () => void {
   root.addEventListener("gestureend", onGestureEnd);
   root.addEventListener("click", onClick);
   root.addEventListener("contextmenu", noMenu);
+  root.addEventListener("keydown", onChatKey);
+  root.addEventListener("input", onChatInput);
   return () => {
+    root.removeEventListener("keydown", onChatKey);
+    root.removeEventListener("input", onChatInput);
     clearLinkTimer();
     root.removeEventListener("pointerdown", onDown);
     root.removeEventListener("pointermove", onMove);

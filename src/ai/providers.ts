@@ -176,6 +176,112 @@ async function openai(ai: AISettings, req: JSONRequest): Promise<string> {
   throw new AIError("The request kept failing.", "other");
 }
 
+// ---------- plain text, streamed (follow-up chat) ----------
+
+export interface ChatTurn { role: "user" | "assistant"; text: string }
+
+export interface TextRequest {
+  system: string;
+  messages: ChatTurn[];
+  maxTokens: number;
+  signal?: AbortSignal;
+  /** Called with the whole answer so far as it arrives. */
+  onText?: (soFar: string) => void;
+}
+
+export async function streamText(ai: AISettings, req: TextRequest): Promise<string> {
+  if (!hasKey(ai)) throw new AIError(`Add your ${providerLabel(ai.provider)} API key in Settings → AI.`, "auth");
+  return ai.provider === "anthropic" ? anthropicText(ai, req) : openaiText(ai, req);
+}
+
+async function anthropicText(ai: AISettings, req: TextRequest): Promise<string> {
+  const model = ai.anthropicModel.trim() || "claude-opus-5-5";
+  const client = new Anthropic({
+    apiKey: ai.anthropicKey.trim(),
+    dangerouslyAllowBrowser: true,
+    fetch: (await getFetch()) as never,
+    maxRetries: 2,
+  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const useFallbacks = !rejects(model, "fallbacks");
+    const useEffort = !rejects(model, "effort");
+    let soFar = "";
+    try {
+      const stream = client.beta.messages.stream({
+        model,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages: req.messages.map((m) => ({ role: m.role, content: m.text })),
+        ...(useEffort ? { output_config: { effort: ai.effort } } : {}),
+        ...(useFallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      }, { signal: req.signal });
+      stream.on("text", (delta) => {
+        soFar += delta;
+        req.onText?.(soFar);
+      });
+      const msg = await stream.finalMessage();
+      if (msg.stop_reason === "refusal") throw new AIError("The model declined to answer. Try rephrasing the question.", "refusal");
+      const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+      if (!text.trim()) throw new AIError("The model returned an empty answer.", "other");
+      return msg.stop_reason === "max_tokens" ? `${text.trimEnd()} …` : text;
+    } catch (e) {
+      const retryWithout = rejectedOption(e, ["fallbacks", "fallback", "effort"]);
+      if (!soFar && retryWithout && !(retryWithout === "effort" ? !useEffort : !useFallbacks)) {
+        markRejected(model, retryWithout === "effort" ? "effort" : "fallbacks");
+        continue;
+      }
+      throw toAIError(e);
+    }
+  }
+  throw new AIError("The request kept failing.", "other");
+}
+
+async function openaiText(ai: AISettings, req: TextRequest): Promise<string> {
+  const model = ai.openaiModel.trim() || "gpt-6.2-astra";
+  const client = new OpenAI({
+    apiKey: ai.openaiKey.trim(),
+    dangerouslyAllowBrowser: true,
+    fetch: (await getFetch()) as never,
+    maxRetries: 2,
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const useReasoning = !rejects(model, "reasoning");
+    let soFar = "";
+    try {
+      const stream = await client.responses.create({
+        model,
+        instructions: req.system,
+        input: req.messages.map((m) => ({ role: m.role, content: m.text })),
+        max_output_tokens: req.maxTokens,
+        stream: true,
+        ...(useReasoning ? { reasoning: { effort: ai.effort } } : {}),
+      }, { signal: req.signal });
+      let incomplete = false;
+      for await (const ev of stream) {
+        if (ev.type === "response.output_text.delta") {
+          soFar += ev.delta;
+          req.onText?.(soFar);
+        } else if (ev.type === "response.refusal.delta") {
+          throw new AIError("The model declined to answer. Try rephrasing the question.", "refusal");
+        } else if (ev.type === "response.incomplete") {
+          incomplete = true;
+        } else if (ev.type === "response.failed" || ev.type === "error") {
+          throw new AIError("The provider reported an error. Try again shortly.", "other");
+        }
+      }
+      if (!soFar.trim()) throw new AIError("The model returned an empty answer.", "other");
+      return incomplete ? `${soFar.trimEnd()} …` : soFar;
+    } catch (e) {
+      if (!soFar && useReasoning && rejectedOption(e, ["reasoning"])) {
+        markRejected(model, "reasoning");
+        continue;
+      }
+      throw toAIError(e);
+    }
+  }
+  throw new AIError("The request kept failing.", "other");
+}
+
 // ---------- errors ----------
 
 function status(e: unknown): number | undefined {

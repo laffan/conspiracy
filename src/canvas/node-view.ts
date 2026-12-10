@@ -19,8 +19,16 @@ export interface ViewFlags {
   editing: string | null;
   /** Links that have outgoing edges. */
   linkedLinks: Set<string>;
+  /** Titles of the nodes each link connects to, shown for unlabelled rows. */
+  linkTargets: Map<string, string>;
   /** A DOI / PDF lookup is running for this node. */
   refPending: boolean;
+  /** Its kind is switched off in the outline's filter. */
+  faded: boolean;
+  /** The only selected node: its chat is open. */
+  chatOpen: boolean;
+  /** An answer streaming into its chat ("" before the first words). */
+  chatStream: string | undefined;
 }
 
 function div(cls: string, attrs: Record<string, string> = {}): HTMLDivElement {
@@ -41,9 +49,11 @@ export function createShapeElement(s: BoxShape): HTMLElement {
     case "node": {
       el.append(
         div("cn-thumb"),
+        div("cn-portrait"),
         div("cn-meta"),
         div("cn-title cn-field", { "data-field": "title", "data-placeholder": "Title" }),
         div("cn-summary cn-field", { "data-field": "summary", "data-placeholder": "Summary" }),
+        createChat(),
         div("cn-refs"),
         div("cn-links"),
         div("cn-node-actions"),
@@ -52,7 +62,11 @@ export function createShapeElement(s: BoxShape): HTMLElement {
       const dot = document.createElement("span");
       dot.className = "cn-node-dot";
       dot.title = "Drag to connect";
-      el.append(dot, div("cn-resize cn-resize-e", { "data-resize": "e" }));
+      const badge = document.createElement("span");
+      badge.className = "cn-chat-badge";
+      badge.title = "Follow-up chat · select the node to open it";
+      badge.innerHTML = I.chat;
+      el.append(badge, dot, div("cn-resize cn-resize-e", { "data-resize": "e" }));
       break;
     }
     case "note":
@@ -82,6 +96,7 @@ export function createShapeElement(s: BoxShape): HTMLElement {
 export function updateShapeElement(el: HTMLElement, s: BoxShape, f: ViewFlags): void {
   el.style.transform = `translate(${s.position.x}px, ${s.position.y}px)`;
   el.classList.toggle("is-selected", f.selected);
+  el.classList.toggle("is-faded", f.faded);
   switch (s.type) {
     case "node": return updateNode(el, s, f);
     case "note": return updateNote(el, s, f);
@@ -112,6 +127,8 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
     thumb.replaceChildren();
   }
 
+  updatePortrait(el.querySelector(".cn-portrait") as HTMLDivElement, s);
+
   const meta = el.querySelector(".cn-meta") as HTMLDivElement;
   if (f.editing !== "year") {
     const kind = s.kind && s.kind !== "other" ? KIND_LABELS[s.kind] : "";
@@ -137,6 +154,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   setText(summary, s.summary, f.editing, "summary");
   summary.classList.toggle("is-empty", !s.summary);
 
+  updateChat(el, s, f);
   updateRefs(el.querySelector(".cn-refs") as HTMLDivElement, s, f.refPending);
 
   const links = el.querySelector(".cn-links") as HTMLDivElement;
@@ -162,7 +180,11 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
       row.append(label, remove, dot);
     }
     existing.delete(link.id);
-    if (editingLink !== link.id) setText(row.firstElementChild!, link.label, null, "");
+    const derived = !link.label ? f.linkTargets.get(link.id) ?? "" : "";
+    if (editingLink !== link.id) setText(row.firstElementChild!, link.label || derived, null, "");
+    // Editing starts from the real (empty) label, not the shown titles.
+    else if (row.classList.contains("is-derived")) row.firstElementChild!.textContent = "";
+    row.classList.toggle("is-derived", !!derived && editingLink !== link.id);
     row.classList.toggle("is-expanded", !!link.expanded || f.linkedLinks.has(link.id));
     row.classList.toggle("is-busy", f.busyLinks.has(link.id));
     rows.push(row);
@@ -197,6 +219,104 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   busy.textContent = f.busy || "";
 }
 
+function createChat(): HTMLDivElement {
+  const box = div("cn-chat");
+  const log = div("cn-chat-log");
+  const compose = div("cn-chat-compose");
+  const input = document.createElement("textarea");
+  input.className = "cn-chat-input";
+  input.rows = 1;
+  input.placeholder = "Ask a follow-up…";
+  input.setAttribute("aria-label", "Ask a follow-up question about this node");
+  input.spellcheck = true;
+  const send = document.createElement("button");
+  send.type = "button";
+  send.className = "cn-chat-send";
+  send.dataset.action = "chat-send";
+  send.title = "Ask (↩) · ⇧↩ for a new line";
+  send.innerHTML = I.arrowUp;
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "cn-chat-clear";
+  clear.dataset.action = "chat-clear";
+  clear.title = "Clear this chat";
+  clear.innerHTML = I.trash;
+  compose.append(input, send, clear);
+  box.append(log, compose);
+  return box;
+}
+
+/** Grow a chat box to fit what is typed, up to a few lines. */
+export function fitChatInput(input: HTMLTextAreaElement): void {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+}
+
+/** The follow-up chat under the summary: open on the only selected node,
+ *  collapsed (with a badge in the corner) otherwise. */
+function updateChat(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
+  const chat = s.chat ?? [];
+  const streaming = f.chatStream !== undefined;
+  el.classList.toggle("has-chat", chat.length > 0 || streaming);
+  el.classList.toggle("is-chat-open", f.chatOpen);
+  el.classList.toggle("is-chat-busy", streaming);
+  const box = el.querySelector(".cn-chat") as HTMLDivElement;
+  const log = box.querySelector(".cn-chat-log") as HTMLDivElement;
+  const key = `${chat.length}|${chat[chat.length - 1]?.text.length ?? 0}|${streaming}`;
+  if (log.dataset.key !== key) {
+    log.dataset.key = key;
+    log.replaceChildren(...chat.map((m) => {
+      const d = div(`cn-chat-msg is-${m.role}`);
+      d.textContent = m.text;
+      return d;
+    }));
+    if (streaming) log.append(div("cn-chat-msg is-assistant is-streaming"));
+  }
+  if (streaming) {
+    const live = log.lastElementChild as HTMLElement;
+    const text = f.chatStream ?? "";
+    if (live.textContent !== text) live.textContent = text;
+    live.classList.toggle("is-waiting", !text);
+  }
+  const input = box.querySelector(".cn-chat-input") as HTMLTextAreaElement;
+  input.disabled = streaming;
+  (box.querySelector(".cn-chat-clear") as HTMLElement).hidden = chat.length === 0 || streaming;
+}
+
+/** A person's photo, beside the title and summary. Clicking it opens the
+ *  Wikipedia article; ⌥-click opens the image's page (author, licence). */
+function updatePortrait(box: HTMLDivElement, s: LineageNode): void {
+  const p = s.image ? undefined : s.portrait;
+  const key = p ? p.src : "";
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren();
+  box.closest(".cn-node")?.classList.toggle("has-portrait", !!p);
+  if (!p) return;
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "cn-portrait-open";
+  open.dataset.action = "open-portrait";
+  open.title = `Photo from Wikipedia: ${decodeURIComponent(p.page.split("/wiki/")[1] ?? "").replace(/_/g, " ")}\nClick for the article${p.credit ? " · ⌥-click for the photo's author and licence" : ""}`;
+  open.setAttribute("aria-label", "Open the Wikipedia article");
+  const img = document.createElement("img");
+  img.alt = "";
+  img.draggable = false;
+  img.referrerPolicy = "no-referrer";
+  img.loading = "lazy";
+  img.src = p.src;
+  // A photo that no longer loads takes no space.
+  img.addEventListener("error", () => box.closest(".cn-node")?.classList.remove("has-portrait"));
+  open.append(img);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "cn-portrait-remove";
+  remove.dataset.action = "remove-portrait";
+  remove.title = "Remove photo";
+  remove.innerHTML = I.close;
+  box.append(open, remove);
+}
+
 /** The DOI / PDF / web pills under the summary. Rebuilt only when what
  *  they show changes. */
 function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void {
@@ -206,7 +326,7 @@ function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren();
-  const pill = (cls: string, href: string, icon: string, label: string, detail: string, title: string) => {
+  const pill = (cls: string, href: string, icon: string, label: string, detail: string, title: string, into: HTMLElement = box) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = `cn-ref ${cls}`;
@@ -216,14 +336,27 @@ function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void
     b.innerHTML = `${icon}<span class="cn-ref-label"></span><span class="cn-ref-detail"></span>`;
     b.querySelector(".cn-ref-label")!.textContent = label;
     b.querySelector(".cn-ref-detail")!.textContent = detail;
-    box.append(b);
+    into.append(b);
   };
   const byHand = r?.source === "user";
   if (r?.pdf) {
     pill("cn-ref-pdf", r.pdf, I.doc, "PDF", hostOf(r.pdf), byHand ? `${r.pdf}\nAdded by hand` : `${r.pdf}\nOpen-access copy found through OpenAlex`);
   }
   if (r?.doi) {
-    pill("cn-ref-doi", doiUrl(r.doi), I.external, "DOI", r.doi, byHand ? `${doiUrl(r.doi)}\nAdded by hand` : `${doiUrl(r.doi)}\nConfirmed in Crossref`);
+    // Open and copy, joined as one control.
+    const group = document.createElement("span");
+    group.className = "cn-ref-group";
+    box.append(group);
+    pill("cn-ref-doi", doiUrl(r.doi), I.external, "DOI", r.doi, byHand ? `Open ${doiUrl(r.doi)}\nAdded by hand` : `Open ${doiUrl(r.doi)}\nConfirmed in Crossref`, group);
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "cn-ref cn-ref-copy";
+    c.dataset.action = "copy-ref";
+    c.dataset.copy = doiUrl(r.doi);
+    c.title = `Copy ${doiUrl(r.doi)}`;
+    c.setAttribute("aria-label", "Copy DOI link");
+    c.innerHTML = I.copy;
+    group.append(c);
   }
   if (r?.url && !r.pdf) {
     pill("cn-ref-web", r.url, I.link, hostOf(r.url) || "Link", "", byHand ? `${r.url}\nAdded by hand` : `${r.url}\nOpen-access page found through OpenAlex`);

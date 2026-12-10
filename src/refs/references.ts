@@ -167,7 +167,7 @@ function choose(node: Pick<LineageNode, "title" | "year" | "creators">, cands: C
 // ---------- requests ----------
 
 /** One request at a time per service, at least `gap` ms apart. */
-class Lane {
+export class Lane {
   private tail: Promise<unknown> = Promise.resolve();
   private last = 0;
   constructor(private gap: number) {}
@@ -194,13 +194,13 @@ export class LookupFailed extends Error {}
 
 /** GET JSON. `null` for a 404; retries rate limits and server errors a few
  *  times (honouring Retry-After), then throws LookupFailed. */
-async function getJSON(url: string, lane: Lane, signal?: AbortSignal): Promise<unknown | null> {
+export async function getJSON(url: string, lane: Lane, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<unknown | null> {
   for (let attempt = 0; ; attempt++) {
     const res = await lane.run(async () => {
       if (signal?.aborted) return null;
       const f = await getFetch();
       try {
-        return await f(url, { signal, headers: { Accept: "application/json" } });
+        return await f(url, { signal, headers: { Accept: "application/json", ...headers } });
       } catch {
         return null;
       }

@@ -24,13 +24,16 @@
         { "url": "https://api.anthropic.com/*" },
         { "url": "https://api.openai.com/*" },
         { "url": "https://api.crossref.org/*" },
-        { "url": "https://api.openalex.org/*" }
+        { "url": "https://api.openalex.org/*" },
+        { "url": "https://en.wikipedia.org/*" },
+        { "url": "https://www.wikidata.org/*" }
       ]
     },
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*" }, { "url": "http://*" }]
     },
-    "pencil:default"
+    "pencil:default",
+    "browser-view:default"
   ]
 }

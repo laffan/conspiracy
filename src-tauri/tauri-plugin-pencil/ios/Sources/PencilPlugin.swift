@@ -26,6 +26,9 @@ import WebKit
 //
 //  4. Hand ⌘Z / ⇧⌘Z to the page, ahead of the menu bar's Undo / Redo,
 //     so a notebook canvas undoes from the keyboard. See HistoryKeys.swift.
+//
+//  5. Pass trackpad pinches to the page, which WebKit on iPadOS does not.
+//     See TrackpadPinch.swift.
 
 class PencilPlugin: Plugin {
     private var pencilInteraction: UIPencilInteraction?
@@ -37,6 +40,10 @@ class PencilPlugin: Plugin {
         interaction.delegate = self
         webview.addInteraction(interaction)
         self.pencilInteraction = interaction
+
+        TrackpadPinch.attach(to: webview)
+        // A trackpad pinch must zoom the canvas, never the page.
+        webview.scrollView.pinchGestureRecognizer?.isEnabled = false
 
         ChromeControl.install()
         KeyboardFocus.install()

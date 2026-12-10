@@ -9,6 +9,11 @@
 // The kind filter hides nodes of the kinds switched off; their children
 // move up to the nearest shown ancestor, so the lineage still reads as
 // one. The panel is resized by dragging its left edge.
+//
+// Keyboard (once the list has focus, e.g. after clicking a row): ↑/↓ move
+// through the rows, selecting and revealing each node; → unfolds a row,
+// or steps into its first child; ← folds it, or steps out to its parent;
+// Return edits the title; Esc hands the keys back to the canvas.
 
 import type { Board } from "./board";
 import type { Edge, LineageNode, NodeKind } from "./types";
@@ -107,6 +112,9 @@ export class OutlinePanel {
   private filter: HTMLDivElement;
   private filterKey = "";
   private collapsed = new Set<string>();
+  /** The rows as last rendered, and the one the keyboard is on. */
+  private rows: Row[] = [];
+  private cursorKey: string | null = null;
   private queued = false;
   private visible = false;
   private off: () => void;
@@ -131,6 +139,10 @@ export class OutlinePanel {
     this.filter.addEventListener("click", (e) => this.onFilterClick(e));
     this.list = document.createElement("div");
     this.list.className = "cn-outline-list";
+    this.list.tabIndex = 0;
+    this.list.setAttribute("role", "tree");
+    this.list.setAttribute("aria-label", "Outline");
+    this.list.addEventListener("keydown", (e) => this.onKey(e));
     const grip = document.createElement("div");
     grip.className = "cn-outline-resize";
     grip.title = "Drag to resize · double-click to reset";
@@ -215,7 +227,13 @@ export class OutlinePanel {
       hidden.add(kind);
     }
     settings.update({ outlineHiddenKinds: [...hidden] });
+    this.applyFade();
     this.render();
+  }
+
+  /** While the outline is open, kinds it hides fade on the canvas. */
+  private applyFade(): void {
+    this.board.state.setFadedKinds(this.visible ? this.hiddenKinds() : []);
   }
 
   private presentKinds(): NodeKind[] {
@@ -264,6 +282,7 @@ export class OutlinePanel {
 
   setVisible(on: boolean): void {
     this.visible = on;
+    this.applyFade();
     this.el.classList.toggle("is-open", on);
     if (on) this.schedule();
   }
@@ -286,8 +305,97 @@ export class OutlinePanel {
       return;
     }
     const id = row.dataset.id!;
+    this.cursorKey = row.dataset.key!;
+    this.list.focus({ preventScroll: true });
     if (e.shiftKey) this.board.state.toggleSelected(id);
     else this.board.focusShape(id);
+    this.markCursor();
+  }
+
+  // ---------- keyboard ----------
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const rows = this.rows;
+    if (!rows.length) return;
+    let i = rows.findIndex((r) => r.key === this.cursorKey);
+    const cur = i >= 0 ? rows[i] : null;
+    const go = (j: number) => {
+      const r = rows[Math.max(0, Math.min(rows.length - 1, j))];
+      this.cursorKey = r.key;
+      this.reveal(r.id);
+      this.markCursor();
+    };
+    switch (e.key) {
+      case "ArrowDown":
+        go(cur ? i + 1 : 0);
+        break;
+      case "ArrowUp":
+        go(cur ? i - 1 : rows.length - 1);
+        break;
+      case "Home":
+        go(0);
+        break;
+      case "End":
+        go(rows.length - 1);
+        break;
+      case "ArrowRight":
+        if (!cur) { go(0); break; }
+        if (cur.hasChildren && this.collapsed.has(cur.key)) {
+          this.collapsed.delete(cur.key);
+          this.render();
+        } else if (cur.hasChildren && rows[i + 1]?.depth > cur.depth) {
+          go(i + 1);
+        }
+        break;
+      case "ArrowLeft":
+        if (!cur) { go(0); break; }
+        if (cur.hasChildren && !this.collapsed.has(cur.key)) {
+          this.collapsed.add(cur.key);
+          this.render();
+        } else {
+          while (--i >= 0 && rows[i].depth >= cur.depth);
+          if (i >= 0) go(i);
+        }
+        break;
+      case "Enter":
+        if (!cur) return;
+        this.board.focusShape(cur.id);
+        this.board.editor.start(cur.id, "title", { selectAll: true });
+        break;
+      case "Escape":
+        this.list.blur();
+        this.board.root.focus({ preventScroll: true });
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /** Select a node and bring it into view only if it is not already. */
+  private reveal(id: string): void {
+    const s = this.board.state.get(id);
+    if (!s) return;
+    const v = this.board.viewportWorld();
+    const el = this.board.nodes.element(id);
+    const w = el?.offsetWidth ?? 0, h = el?.offsetHeight ?? 0;
+    const { x, y } = s.type === "node" ? s.position : { x: v.minX, y: v.minY };
+    // The outline covers the right of the canvas; count only what is left.
+    const covered = this.el.getBoundingClientRect().width / this.board.state.camera.zoom;
+    const inView = x >= v.minX && y >= v.minY && x + w <= v.maxX - covered && y + h <= v.maxY;
+    if (inView) this.board.state.setSelection([id]);
+    else this.board.focusShape(id);
+  }
+
+  private markCursor(): void {
+    for (const el of this.list.querySelectorAll<HTMLElement>(".cn-outline-row.is-cursor")) el.classList.remove("is-cursor");
+    if (!this.cursorKey) return;
+    const el = this.list.querySelector<HTMLElement>(`.cn-outline-row[data-key="${CSS.escape(this.cursorKey)}"]`);
+    if (!el) return;
+    el.classList.add("is-cursor");
+    el.scrollIntoView({ block: "nearest" });
   }
 
   private schedule(): void {
@@ -305,6 +413,14 @@ export class OutlinePanel {
     const hidden = this.hiddenKinds();
     this.renderFilter(nodes);
     const rows = buildOutline(nodes, st.edges, this.collapsed, (n) => !hidden.has(kindOf(n)));
+    this.rows = rows;
+    // Keep the keyboard cursor on the node selected on the canvas.
+    const cursorRow = rows.find((r) => r.key === this.cursorKey);
+    if (st.selectedIds.size === 1) {
+      const [sel] = st.selectedIds;
+      if (cursorRow?.id !== sel) this.cursorKey = rows.find((r) => r.id === sel)?.key ?? this.cursorKey;
+    }
+    if (!rows.some((r) => r.key === this.cursorKey)) this.cursorKey = null;
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const shownCount = hidden.size ? nodes.filter((n) => !hidden.has(kindOf(n))).length : nodes.length;
     this.count.textContent = !nodes.length ? "" : shownCount === nodes.length ? String(nodes.length) : `${shownCount} of ${nodes.length}`;
@@ -316,6 +432,9 @@ export class OutlinePanel {
       row.dataset.id = r.id;
       row.dataset.key = r.key;
       row.style.paddingLeft = `${8 + r.depth * 14}px`;
+      row.setAttribute("role", "treeitem");
+      if (r.hasChildren) row.setAttribute("aria-expanded", String(!this.collapsed.has(r.key)));
+      row.classList.toggle("is-cursor", r.key === this.cursorKey);
       row.classList.toggle("is-selected", st.selectedIds.has(r.id));
       row.classList.toggle("is-repeat", r.repeat);
       row.classList.toggle("is-loop", r.loop);

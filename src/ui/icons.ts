@@ -63,4 +63,8 @@ export const I = {
   arrowUp: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
   chat: svg('<path d="M5.5 5h13a2 2 0 012 2v8a2 2 0 01-2 2H11l-4.5 3.5V17h-1a2 2 0 01-2-2V7a2 2 0 012-2z"/>'),
   lineage: svg('<circle cx="4.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="2.4"/><circle cx="19.5" cy="12" r="1.8"/><path d="M6.3 12h3.3M14.4 12h3.3"/><path d="M2 6.5h20M2 17.5h20" stroke-dasharray="1.5 2.5"/>'),
+  /** A graph branching off a node into a graph of its own. */
+  subgraph: svg('<rect x="3.5" y="4" width="7" height="5" rx="1.2"/><path d="M7 9v6.5a1.5 1.5 0 001.5 1.5H13"/><rect x="13" y="13.5" width="7.5" height="7" rx="1.5"/><circle cx="15.6" cy="17" r="0.9" fill="currentColor"/><circle cx="18.2" cy="17" r="0.9" fill="currentColor"/>'),
+  /** Time as a line of dates (timeline view). */
+  timeline: svg('<path d="M3.5 18.5h17"/><path d="M6 18.5v-2M12 18.5v-2M18 18.5v-2"/><rect x="4.5" y="5" width="9" height="3.2" rx="1.6"/><rect x="9.5" y="10.5" width="10" height="3.2" rx="1.6"/>'),
 };

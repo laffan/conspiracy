@@ -7,8 +7,8 @@
 // move it for that. A node that is showing any of these is measured
 // through a hidden copy without them.
 
-import type { BoardState } from "./state";
-import type { BoxShape } from "./types";
+import type { BoardState, SubgraphLink } from "./state";
+import type { BoxShape, LineageNode } from "./types";
 import { isBox } from "./types";
 import { createShapeElement, fitChatInput, updateShapeElement } from "./node-view";
 import { emitMeasuredSizesChanged, forgetMeasuredSize, setMeasuredSize } from "./utils";
@@ -63,7 +63,46 @@ function sameResting(a: RestingMetrics | undefined, b: RestingMetrics): boolean 
   return true;
 }
 
+/** What each node's link rows show besides their labels: which carry
+ *  connections, the titles they lead to, and how those are labelled. */
+export function linkInfo(st: BoardState): { linked: Set<string>; targets: Map<string, string>; relations: Map<string, string[]> } {
+  const linked = new Set<string>();
+  const targets = new Map<string, string>();
+  const relations = new Map<string, string[]>();
+  for (const e of st.edges) {
+    if (!e.fromLink) continue;
+    linked.add(e.fromLink);
+    const t = st.getNode(e.to)?.title || "Untitled";
+    const prev = targets.get(e.fromLink);
+    targets.set(e.fromLink, prev ? `${prev}, ${t}` : t);
+    const label = e.label.trim();
+    if (!label) continue;
+    const list = relations.get(e.fromLink) ?? relations.set(e.fromLink, []).get(e.fromLink)!;
+    if (!list.includes(label)) list.push(label);
+  }
+  return { linked, targets, relations };
+}
+
+/** A node drawn once, outside the canvas (a modal, a preview): what it
+ *  shows at rest, with nothing to click inside. */
+export function staticCard(st: BoardState, n: LineageNode): HTMLElement {
+  const { linked, targets, relations } = linkInfo(st);
+  const card = createShapeElement(n);
+  updateShapeElement(card, n, {
+    selected: false, busy: null, busyLinks: new Set(), editing: null,
+    linkedLinks: linked, linkTargets: targets, linkRelations: relations,
+    subgraphs: st.subgraphs.get(n.id) ?? [], refPending: false, faded: false,
+    chatOpen: false, chatStream: undefined,
+  });
+  card.style.transform = "";
+  card.removeAttribute("data-id");
+  card.classList.add("cn-static-card");
+  return card;
+}
+
 export interface EditingRef { id: string; field: string }
+
+const NONE: SubgraphLink[] = [];
 
 export class NodeLayer {
   readonly root: HTMLDivElement;
@@ -104,15 +143,7 @@ export class NodeLayer {
    *  immutable, so an untouched shape is the same object as last time. */
   sync(force = false): void {
     const st = this.state;
-    const linked = new Set<string>();
-    const targets = new Map<string, string>();
-    for (const e of st.edges) {
-      if (!e.fromLink) continue;
-      linked.add(e.fromLink);
-      const t = st.getNode(e.to)?.title || "Untitled";
-      const prev = targets.get(e.fromLink);
-      targets.set(e.fromLink, prev ? `${prev}, ${t}` : t);
-    }
+    const { linked, targets, relations } = linkInfo(st);
     const seen = new Set<string>();
     let order = 0;
     for (const s of st.shapes) {
@@ -137,6 +168,8 @@ export class NodeLayer {
         editing: editingField,
         linkedLinks: linked,
         linkTargets: targets,
+        linkRelations: relations,
+        subgraphs: st.subgraphs.get(s.id) ?? NONE,
         chatOpen: st.selectedIds.size === 1 && st.selectedIds.has(s.id) && s.type === "node",
         chatStream: st.chatStreams.get(s.id),
       });

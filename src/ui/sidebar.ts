@@ -53,14 +53,27 @@ export class Sidebar {
     this.onToggle(open);
   }
 
+  /** Projects newest first; each subgraph indented under the project it
+   *  was made from (a subgraph whose parent is gone stands on its own). */
   render(): void {
     const cur = this.projects.current?.id;
-    const rows = this.projects.list.map((m) => this.row(m, m.id === cur));
+    const ids = new Set(this.projects.list.map((m) => m.id));
+    const rows: HTMLElement[] = [];
+    const placed = new Set<string>();
+    const add = (m: ProjectMeta, depth: number) => {
+      if (placed.has(m.id)) return;
+      placed.add(m.id);
+      rows.push(this.row(m, m.id === cur, depth));
+      for (const c of this.projects.children(m.id)) add(c, depth + 1);
+    };
+    for (const m of this.projects.list) if (!m.parentId || !ids.has(m.parentId)) add(m, 0);
+    // Anything left is in a loop of parents; list it plainly.
+    for (const m of this.projects.list) add(m, 0);
     if (rows.length === 0) rows.push(h("div", { class: "cn-projects-empty" }, "No projects yet."));
     this.list.replaceChildren(...rows);
   }
 
-  private row(m: ProjectMeta, active: boolean): HTMLElement {
+  private row(m: ProjectMeta, active: boolean, depth = 0): HTMLElement {
     if (this.renaming === m.id) {
       const input = h("input", { class: "cn-rename", type: "text", value: m.title });
       const done = (save: boolean) => {
@@ -85,7 +98,13 @@ export class Sidebar {
       void this.menu(m, { x: e.clientX, y: e.clientY });
     });
     const date = new Date(m.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    const row = h("div", { class: `cn-project ${active ? "is-active" : ""}`.trim(), role: "button", tabindex: "0" },
+    const sub = depth > 0 ? h("span", { class: "cn-project-sub", "aria-hidden": "true", html: I.subgraph }) : null;
+    const row = h("div", {
+      class: `cn-project ${active ? "is-active" : ""} ${depth ? "is-subgraph" : ""}`.replace(/\s+/g, " ").trim(),
+      role: "button", tabindex: "0", style: depth ? `--depth: ${depth}` : undefined,
+      title: m.focus ? `Subgraph: ${m.focus}` : undefined,
+    },
+      sub,
       h("div", { class: "cn-project-text" },
         h("div", { class: "cn-project-title" }, m.title || "Untitled"),
         h("div", { class: "cn-project-meta" }, `${m.nodeCount} node${m.nodeCount === 1 ? "" : "s"} · ${date}`),
@@ -109,7 +128,9 @@ export class Sidebar {
     else if (choice === "duplicate") await this.projects.duplicate(m.id);
     else if (choice === "export") await this.exportProject(m.id);
     else if (choice === "delete") {
-      const sure = await chooseFrom(at, `Delete “${m.title || "Untitled"}”? This can't be undone.`, [
+      const subs = this.projects.children(m.id).length;
+      const note = subs ? ` Its ${subs === 1 ? "subgraph stays" : `${subs} subgraphs stay`} as ${subs === 1 ? "a project" : "projects"} of ${subs === 1 ? "its" : "their"} own.` : "";
+      const sure = await chooseFrom(at, `Delete “${m.title || "Untitled"}”? This can't be undone.${note}`, [
         { value: "yes", label: "Delete project" },
         { value: "no", label: "Cancel" },
       ]);

@@ -6,6 +6,7 @@
 // a thumbnail) that has to take pasted text and be edited in place.
 
 import type { AreaShape, BoxShape, ImageShape, LineageNode, NoteShape } from "./types";
+import type { SubgraphLink } from "./state";
 import { DEFAULT_NODE_WIDTH } from "./types";
 import { I } from "../ui/icons";
 import { KIND_COLORS, KIND_LABELS } from "./kinds";
@@ -21,6 +22,10 @@ export interface ViewFlags {
   linkedLinks: Set<string>;
   /** Titles of the nodes each link connects to, shown for unlabelled rows. */
   linkTargets: Map<string, string>;
+  /** The labels of the connections leaving from each link ("draws on"). */
+  linkRelations: Map<string, string[]>;
+  /** Graphs made from this node (other projects). */
+  subgraphs: SubgraphLink[];
   /** A DOI / PDF lookup is running for this node. */
   refPending: boolean;
   /** Its kind is switched off in the outline's filter. */
@@ -29,6 +34,12 @@ export interface ViewFlags {
   chatOpen: boolean;
   /** An answer streaming into its chat ("" before the first words). */
   chatStream: string | undefined;
+}
+
+/** Whether Fill has anything to add: a titled node still missing its
+ *  summary or any labelled link. */
+export function needsFill(n: LineageNode): boolean {
+  return !!n.title.trim() && (!n.summary.trim() || !n.links.some((l) => l.label.trim()));
 }
 
 function div(cls: string, attrs: Record<string, string> = {}): HTMLDivElement {
@@ -48,13 +59,15 @@ export function createShapeElement(s: BoxShape): HTMLElement {
   switch (s.type) {
     case "node": {
       el.append(
+        // The header (kind and year) comes first: a band in the kind's colour.
+        div("cn-meta"),
         div("cn-thumb"),
         div("cn-portrait"),
-        div("cn-meta"),
         div("cn-title cn-field", { "data-field": "title", "data-placeholder": "Title" }),
         div("cn-summary cn-field", { "data-field": "summary", "data-placeholder": "Summary" }),
         createChat(),
         div("cn-refs"),
+        div("cn-subgraphs"),
         div("cn-links"),
         div("cn-node-actions"),
         div("cn-busy"),
@@ -147,6 +160,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
     y.textContent = s.year || "";
     meta.append(y);
     meta.classList.toggle("is-empty", !kind && !s.year);
+    meta.classList.toggle("is-band", !!kind);
   }
 
   setText(el.querySelector(".cn-title")!, s.title, f.editing, "title");
@@ -156,6 +170,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
 
   updateChat(el, s, f);
   updateRefs(el.querySelector(".cn-refs") as HTMLDivElement, s, f.refPending);
+  updateSubgraphs(el.querySelector(".cn-subgraphs") as HTMLDivElement, f.subgraphs);
 
   const links = el.querySelector(".cn-links") as HTMLDivElement;
   const editingLink = f.editing?.startsWith("link:") ? f.editing.slice(5) : null;
@@ -177,7 +192,9 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
       dot.className = "cn-dot";
       dot.dataset.link = link.id;
       dot.title = "Click to expand · drag to connect";
-      row.append(label, remove, dot);
+      const rel = document.createElement("span");
+      rel.className = "cn-link-rel";
+      row.append(label, rel, remove, dot);
     }
     existing.delete(link.id);
     const derived = !link.label ? f.linkTargets.get(link.id) ?? "" : "";
@@ -185,6 +202,12 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
     // Editing starts from the real (empty) label, not the shown titles.
     else if (row.classList.contains("is-derived")) row.firstElementChild!.textContent = "";
     row.classList.toggle("is-derived", !!derived && editingLink !== link.id);
+    // The kind of connection the row carries, as its edges are labelled.
+    const rels = f.linkRelations.get(link.id) ?? [];
+    const relText = rels.length > 2 ? `${rels.slice(0, 2).join(", ")} +${rels.length - 2}` : rels.join(", ");
+    const relEl = row.querySelector(".cn-link-rel") as HTMLElement;
+    if (relEl.textContent !== relText) relEl.textContent = relText;
+    relEl.title = rels.length ? `Connection${rels.length > 1 ? "s" : ""}: ${rels.join(", ")}` : "";
     row.classList.toggle("is-expanded", !!link.expanded || f.linkedLinks.has(link.id));
     row.classList.toggle("is-busy", f.busyLinks.has(link.id));
     rows.push(row);
@@ -214,6 +237,7 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
     );
   }
   actions.classList.toggle("wants-fill", !s.summary && s.links.length === 0 && !!s.title);
+  actions.classList.toggle("no-fill", !needsFill(s));
 
   const busy = el.querySelector(".cn-busy") as HTMLDivElement;
   busy.textContent = f.busy || "";
@@ -371,6 +395,25 @@ function updateRefs(box: HTMLDivElement, s: LineageNode, pending: boolean): void
       "No DOI or open-access copy could be confirmed. Search Google Scholar for this work.");
   }
   box.classList.toggle("is-empty", box.childElementCount === 0);
+}
+
+/** Buttons that open the graphs made from this node. */
+function updateSubgraphs(box: HTMLDivElement, subs: SubgraphLink[]): void {
+  const key = JSON.stringify(subs);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...subs.map((g) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cn-subgraph";
+    b.dataset.action = "open-subgraph";
+    b.dataset.project = g.projectId;
+    b.title = `Open the subgraph “${g.title}”`;
+    b.innerHTML = `${I.subgraph}<span></span>`;
+    b.querySelector("span")!.textContent = g.title;
+    return b;
+  }));
+  box.classList.toggle("is-empty", subs.length === 0);
 }
 
 function updateNote(el: HTMLElement, s: NoteShape, f: ViewFlags): void {

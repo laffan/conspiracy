@@ -23,6 +23,9 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
     if (app(e)) { e.preventDefault(); return; }
     const mod = isPrimaryMod(e);
     const k = e.key;
+    // The timeline has the keys it uses (timeline.ts); the canvas waits,
+    // except for undo and redo.
+    if (board.timeline.isOpen && !(mod && /^[zZyY]$/.test(k))) return;
 
     if (k === " " && !mod) {
       e.preventDefault();
@@ -116,6 +119,9 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
       }
       case "T":
         board.tidy();
+        return;
+      case "Y":
+        board.timeline.toggle();
         return;
       case "L": {
         const sel = st.selectedShapes();

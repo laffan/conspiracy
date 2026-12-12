@@ -22,7 +22,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  max-width: min(320px, 32vw);
+  max-width: min(460px, 44vw);
   padding: 3px;
   border-radius: 11px;
   transition: box-shadow 0.2s, background 0.2s;
@@ -42,6 +42,26 @@
   text-overflow: ellipsis;
 }
 .cn-project-name:hover { background: var(--hover); }
+/* In a subgraph: the project it was made from, before its own name. */
+.cn-crumb {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cn-crumb:hover { background: var(--hover); color: var(--fg); }
+.cn-crumb[hidden] { display: none; }
+.cn-crumb-sep { flex: none; color: var(--faint); }
+.cn-crumb[hidden] + .cn-crumb-sep { display: none; }
+.cn-topleft.is-sidebar-open .cn-crumb, .cn-topleft.is-sidebar-open .cn-crumb-sep { visibility: hidden; }
 
 .cn-topright {
   position: fixed;
@@ -95,6 +115,10 @@
 .cn-project:hover .cn-project-menu, .cn-project.is-active .cn-project-menu { opacity: 1; }
 @media (hover: none) { .cn-project-menu { opacity: 1; } }
 .cn-project.is-renaming { padding: 4px; }
+/* A subgraph, indented under the project it was made from. */
+.cn-project.is-subgraph { padding-left: calc(10px + (var(--depth, 1) - 1) * 16px); }
+.cn-project-sub { flex: none; display: inline-flex; margin-right: 6px; color: var(--muted); }
+.cn-project-sub svg { width: 15px; height: 15px; }
 .cn-rename { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--bg); outline: none; }
 .cn-projects-empty { padding: 10px; color: var(--muted); }
 .cn-sidebar-foot { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 8px; border-top: 1px solid var(--hairline); }
@@ -566,3 +590,51 @@
   white-space: normal;
 }
 .cn-tooltip.is-visible { opacity: 1; visibility: visible; }
+
+/* ---------- create subgraph (subgraph-modal.ts) ---------- */
+
+.cn-sub-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 100%);
+  max-height: min(640px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.3);
+}
+.cn-sub-head { display: flex; align-items: center; gap: 8px; padding: 16px 22px 4px; font-weight: 600; font-size: 1.1em; }
+.cn-sub-icon { display: inline-flex; color: var(--accent); }
+.cn-sub-body { display: flex; flex-wrap: wrap; gap: 22px; padding: 12px 22px 8px; overflow: auto; }
+.cn-sub-node { flex: 1 1 300px; min-width: 0; max-height: 420px; overflow: hidden; padding: 2px; }
+.cn-sub-node .cn-static-card { width: 100% !important; }
+.cn-sub-form { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cn-sub-label { font-weight: 600; }
+.cn-sub-input {
+  width: 100%;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  line-height: 1.4;
+}
+.cn-sub-input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.cn-sub-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cn-sub-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.92em;
+}
+.cn-sub-chip:hover { background: var(--hover); border-color: var(--accent); }
+.cn-sub-hint { margin: 0; color: var(--muted); font-size: 0.9em; line-height: 1.45; }
+.cn-sub-foot { display: flex; align-items: center; gap: 8px; padding: 12px 22px 16px; border-top: 1px solid var(--hairline); }
+.cn-sub-foot .cn-popover-hint { flex: 1; }

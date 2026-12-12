@@ -23,11 +23,12 @@ import { generateId, getShapeBounds, unionBounds } from "../canvas/utils";
 import { settings } from "../settings/settings";
 import { completeJSON, hasKey, providerLabel, streamText, toAIError } from "./providers";
 import {
-  EXPANSION_SCHEMA, FILL_SCHEMA, GRAPH_SCHEMA, LABEL_SCHEMA,
-  cleanLabel, sanitizeExpansion, sanitizeFill, sanitizeGraph, type ConnectionDraft, type NodeDraft,
+  DATES_SCHEMA, EXPANSION_SCHEMA, FILL_SCHEMA, GRAPH_SCHEMA, LABEL_SCHEMA,
+  cleanLabel, sanitizeDates, sanitizeExpansion, sanitizeFill, sanitizeGraph, type ConnectionDraft, type NodeDraft,
 } from "./schema";
-import { SYSTEM, chatSystem, expansionPrompt, fillPrompt, graphPrompt, labelPrompt } from "./prompts";
+import { SYSTEM, chatSystem, datesPrompt, expansionPrompt, fillPrompt, graphPrompt, labelPrompt, subgraphPrompt } from "./prompts";
 import { askText } from "../ui/popover";
+import { formatSpan, formatYear, makeDates, nodeSpan } from "../canvas/dates";
 import type { RefController } from "../refs/controller";
 
 export interface ToastAction { label: string; run: () => void }
@@ -110,10 +111,31 @@ export class AIController {
   async buildInitialGraph(subject: string, instruction?: string): Promise<void> {
     subject = subject.trim();
     if (!subject || !this.ready()) return;
+    this.host.setSubject(subject);
+    await this.buildGraph({ title: subject }, (ai) => graphPrompt(subject, ai.maxNodes, ai.maxDepth, instruction), false);
+  }
+
+  /** Build the graph of a new subgraph project (already open) from a node
+   *  of its parent: the node comes along as the root, with its kind, date,
+   *  sources and photo; the AI follows `focus` from it. */
+  async buildSubgraph(source: LineageNode, focus: string, context: string): Promise<void> {
+    if (!this.ready()) return;
+    const root: Partial<LineageNode> = {
+      title: source.title, kind: source.kind, year: source.year, dates: source.dates, summary: source.summary,
+      creators: source.creators, ref: source.ref, portrait: source.portrait, image: source.image,
+    };
+    await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth), true);
+  }
+
+  /** Can the AI run? Says what is missing (the API key) if not. */
+  canRun(): boolean {
+    return this.ready();
+  }
+
+  private async buildGraph(rootPatch: Partial<LineageNode>, prompt: (ai: typeof settings.value.ai) => string, keepTitle: boolean): Promise<void> {
     const b = this.board;
     const st = b.state;
     const ai = { ...settings.value.ai };
-    this.host.setSubject(subject);
 
     // The subject appears at once as the root, busy, where the graph will
     // grow from: below anything already on the board, or on the left of
@@ -123,7 +145,7 @@ export class AIController {
     const at: Point = existing
       ? { x: existing.minX, y: existing.maxY + 180 }
       : { x: view.minX + (view.maxX - view.minX) * 0.08, y: (view.minY + view.maxY) / 2 - 40 };
-    const root = b.addNode(at, { title: subject, root: true }, false);
+    const root = b.addNode(at, { ...rootPatch, root: true }, false);
     if (existing) b.focusShape(root.id, false);
     const stop = this.ticker(root.id, "Building the lineage");
     let result: unknown;
@@ -131,7 +153,7 @@ export class AIController {
       result = await this.run((signal) => completeJSON(ai, {
         name: "lineage_graph",
         system: SYSTEM,
-        user: graphPrompt(subject, ai.maxNodes, ai.maxDepth, instruction),
+        user: prompt(ai),
         schema: GRAPH_SCHEMA as unknown as Record<string, unknown>,
         maxTokens: MAX_TOKENS.graph,
         signal,
@@ -147,17 +169,20 @@ export class AIController {
     }
     const ids = new Map<string, string>([[g.nodes[0].key, root.id]]);
     const [first, ...rest] = g.nodes;
+    // What the root already has (a subgraph's node) is kept; the summary
+    // and links are written for this graph.
     st.patchShape<LineageNode>(root.id, (n) => ({
       ...n,
-      title: first.title || n.title,
-      summary: first.summary,
-      kind: first.kind,
-      year: first.year || undefined,
-      creators: first.creators || undefined,
+      title: keepTitle ? n.title : first.title || n.title,
+      summary: first.summary || n.summary,
+      kind: n.kind && n.kind !== "other" ? n.kind : first.kind,
+      year: n.year || first.year || undefined,
+      dates: n.dates ?? makeDates(first.start, first.end, n.year || first.year || undefined),
+      creators: n.creators || first.creators || undefined,
       links: toLinks(first.links),
     }));
     const suggested = new Map<string, string>();
-    if (first.doi) suggested.set(root.id, first.doi);
+    if (first.doi && !st.getNode(root.id)!.ref) suggested.set(root.id, first.doi);
     const created = rest.map((d) => {
       const n = toNode(d, at);
       ids.set(d.key, n.id);
@@ -395,8 +420,11 @@ export class AIController {
       summary: n.summary.trim() ? n.summary : d.summary,
       kind: n.kind && n.kind !== "other" ? n.kind : d.kind,
       year: n.year || d.year || undefined,
+      // Years from the AI only go with its own year label.
+      dates: n.year || (n.dates && n.dates.label === "") ? n.dates : makeDates(d.start, d.end, d.year || undefined),
       creators: n.creators || d.creators || undefined,
-      links: n.links.some((l) => l.label.trim()) ? n.links : toLinks(d.links),
+      // Rows that only carry connections (no label) stay, ahead of the new links.
+      links: n.links.some((l) => l.label.trim()) ? n.links : [...n.links, ...toLinks(d.links)],
     }));
     for (const { id, label } of d.edgeLabels) {
       const e = st.edges.find((x) => x.id === id);
@@ -404,6 +432,50 @@ export class AIController {
     }
     st.recordHistory();
     this.refs?.find([nodeId], d.doi ? new Map([[nodeId, d.doi]]) : new Map());
+  }
+
+  // ---------- dates (timeline) ----------
+
+  /** Ask for the years of these nodes. A node whose years are not known
+   *  is marked as looked up (so it is not asked about again until its
+   *  label changes); one with no year label gets one. */
+  async findDates(nodeIds: string[]): Promise<void> {
+    const st = this.board.state;
+    const nodes = nodeIds.map((id) => st.getNode(id)).filter((n): n is LineageNode => !!n).slice(0, 150);
+    if (!nodes.length || !this.ready()) return;
+    const ai = { ...settings.value.ai };
+    const result = await this.run((signal) => completeJSON(ai, {
+      name: "node_dates",
+      system: SYSTEM,
+      user: datesPrompt(nodes, this.host.subject()),
+      schema: DATES_SCHEMA as unknown as Record<string, unknown>,
+      maxTokens: MAX_TOKENS.fill,
+      signal,
+    }));
+    if (!result) return;
+    const answers = new Map(sanitizeDates(result, new Set(nodes.map((n) => n.id))).map((d) => [d.id, d]));
+    let changed = 0, dated = 0;
+    st.patchShapes((s) => {
+      if (s.type !== "node" || !answers.has(s.id)) return s;
+      const a = answers.get(s.id)!;
+      changed++;
+      // A label typed meanwhile wins: the years are kept with the label they were asked for.
+      const asked = nodes.find((n) => n.id === s.id)!;
+      if ((s.year ?? "") !== (asked.year ?? "")) return s;
+      const d = makeDates(a.start, a.end, s.year);
+      if (!d) return { ...s, dates: { label: s.year ?? "" } };
+      dated++;
+      if (s.year) return { ...s, dates: d };
+      const span = nodeSpan({ ...s, dates: { ...d, label: "" } });
+      const living = s.kind === "person" && d.start !== undefined && d.end === undefined;
+      const label = !span ? "" : living ? `b. ${formatYear(d.start!)}` : formatSpan(span);
+      return { ...s, year: label || undefined, dates: { ...d, label } };
+    });
+    if (changed) st.recordHistory();
+    const missing = nodes.length - dated;
+    this.host.toast(dated
+      ? `Dated ${dated} node${dated === 1 ? "" : "s"}${missing ? `; no years known for ${missing}` : ""}.`
+      : "No years came back for these nodes.");
   }
 
   // ---------- connection labels ----------
@@ -450,6 +522,7 @@ function toNode(d: NodeDraft, at: Point): LineageNode {
     id: generateId("n"), type: "node",
     position: { x: at.x, y: at.y }, width: DEFAULT_NODE_WIDTH,
     title: d.title, summary: d.summary, kind: d.kind, year: d.year || undefined,
+    dates: makeDates(d.start, d.end, d.year || undefined),
     creators: d.creators || undefined,
     links: toLinks(d.links),
   };

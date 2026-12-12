@@ -8,6 +8,7 @@
 
 import { NODE_KINDS, type NodeKind } from "../canvas/types";
 import { extractDoi } from "../refs/references";
+import { parseYear } from "../canvas/dates";
 
 const str = (description: string) => ({ type: "string", description });
 
@@ -18,6 +19,8 @@ const NODE_PROPS = {
   year: str("A date label such as \"1998\", \"1920s\" or \"c. 350 BCE\"; empty string when not meaningful or not known."),
   creators: str("For a work (paper, book, chapter, film…): its authors' or editors' family names, comma-separated, e.g. \"van Dijck\". Empty string for anything that is not a work."),
   doi: str("For a work: its DOI, e.g. \"10.1515/9780804779517\", only if you know it exactly. DOIs are checked against Crossref; an empty string is always better than a guess."),
+  start: str("For the timeline, a plain year number (negative for BCE, e.g. \"-350\"): a person's birth year, a work's first publication, the year a concept or theory was put forward, the year a movement, institution or event began. Empty string when not known; never guess."),
+  end: str("A plain year number: a person's death year, or the year a movement, institution or event ended. Empty string for works, concepts and theories, for living people, and when not known."),
   links: {
     type: "array",
     description: "2–4 short labels (2–5 words) naming directions this lineage could be followed further from this node, not already shown in the graph.",
@@ -25,7 +28,7 @@ const NODE_PROPS = {
   },
 } as const;
 
-const NODE_KEYS = ["title", "summary", "kind", "year", "creators", "doi", "links"];
+const NODE_KEYS = ["title", "summary", "kind", "year", "creators", "doi", "start", "end", "links"];
 
 export const GRAPH_SCHEMA = {
   type: "object",
@@ -85,7 +88,7 @@ const { title: _title, ...FILL_NODE_PROPS } = NODE_PROPS;
 export const FILL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "kind", "year", "creators", "doi", "links", "edgeLabels"],
+  required: ["summary", "kind", "year", "creators", "doi", "start", "end", "links", "edgeLabels"],
   properties: {
     ...FILL_NODE_PROPS,
     edgeLabels: {
@@ -100,6 +103,41 @@ export const FILL_SCHEMA = {
     },
   },
 } as const;
+
+export const DATES_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["dates"],
+  properties: {
+    dates: {
+      type: "array",
+      description: "One entry for each node listed in the request.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "start", "end"],
+        properties: {
+          id: str("The node id, as given in brackets."),
+          start: NODE_PROPS.start,
+          end: NODE_PROPS.end,
+        },
+      },
+    },
+  },
+} as const;
+
+export function sanitizeDates(v: unknown, valid: Set<string>): { id: string; start?: number; end?: number }[] {
+  const seen = new Set<string>();
+  const out: { id: string; start?: number; end?: number }[] = [];
+  for (const x of arr(obj(v).dates)) {
+    const o = obj(x);
+    const id = clean(o.id, 64);
+    if (!valid.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, start: parseYear(o.start), end: parseYear(o.end) });
+  }
+  return out;
+}
 
 export const LABEL_SCHEMA = {
   type: "object",
@@ -118,6 +156,9 @@ export interface NodeDraft {
   creators: string;
   /** Unverified until the reference lookup confirms it. */
   doi: string;
+  /** Years for the timeline (negative for BCE). */
+  start?: number;
+  end?: number;
   links: string[];
 }
 
@@ -159,6 +200,8 @@ function node(v: unknown): NodeDraft {
     year: clean(o.year, 32),
     creators: clean(o.creators, 120),
     doi: typeof o.doi === "string" ? (extractDoi(o.doi) ?? "") : "",
+    start: parseYear(o.start),
+    end: parseYear(o.end),
     links: [...new Set(links)].slice(0, 5),
   };
 }

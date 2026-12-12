@@ -10,7 +10,7 @@ import "./styles/base.css";
 import "./styles/canvas.css";
 import "./styles/chrome.css";
 
-import { BoardState } from "./canvas/state";
+import { BoardState, type SubgraphLink } from "./canvas/state";
 import { Board } from "./canvas/board";
 import { NODE_KINDS, type LineageNode } from "./canvas/types";
 import { installKeyboard } from "./canvas/keyboard";
@@ -28,6 +28,9 @@ import { Toolbar } from "./ui/toolbar";
 import { SettingsModal } from "./ui/settings-modal";
 import { clearToasts, toast } from "./ui/toast";
 import { chooseFrom } from "./ui/popover";
+import { askSubgraph } from "./ui/subgraph-modal";
+import { staticCard } from "./canvas/node-layer";
+import { subgraphContext } from "./ai/prompts";
 import { h } from "./ui/dom";
 import { I } from "./ui/icons";
 import { initPencilBridge } from "./platform/pencil";
@@ -70,6 +73,9 @@ async function boot(): Promise<void> {
       refs.setRef(id, ref);
       return true;
     },
+    createSubgraph: (id) => { void createSubgraph(id); },
+    openProject: (id) => { void projects.open(id); },
+    findDates: (ids) => ai.findDates(ids),
     toast: (m) => toast(m),
   });
   refs = new RefController(board, (m) => toast(m));
@@ -88,6 +94,38 @@ async function boot(): Promise<void> {
 
   const projects = new ProjectController(state);
   projects.isBusy = () => board.ink?.hasActiveStroke() ?? false;
+
+  /** A new project built from a node, listed under this one: ask how the
+   *  node should be used, open the new project and build it. */
+  async function createSubgraph(nodeId: string): Promise<void> {
+    const node = state.getNode(nodeId);
+    const cur = projects.current;
+    if (!node || !cur) return;
+    if (!node.title.trim()) {
+      toast("Give the node a title first.");
+      board.editor.start(nodeId, "title");
+      return;
+    }
+    if (!ai.canRun()) return;
+    const focus = await askSubgraph(node, staticCard(state, node), cur.title);
+    if (focus == null || projects.current?.id !== cur.id) return;
+    const source = state.getNode(nodeId) ?? node;
+    // Read while the parent is still on the board.
+    const context = subgraphContext(state, nodeId, cur.prompt);
+    const title = `${source.title}: ${focus}`;
+    await projects.createSubgraph({ title, prompt: title, parent: { projectId: cur.id, nodeId }, focus });
+    void ai.buildSubgraph(source, focus, context);
+  }
+
+  /** Back from a subgraph to the node it was made from. */
+  async function openParent(): Promise<void> {
+    const parent = projects.current?.parent;
+    if (!parent || !projects.meta(parent.projectId)) return;
+    if (!(await projects.open(parent.projectId))) return;
+    if (!state.getNode(parent.nodeId)) return;
+    state.setSelection([parent.nodeId]);
+    requestAnimationFrame(() => board.focusShape(parent.nodeId));
+  }
 
   // ---------- chrome ----------
 
@@ -108,7 +146,9 @@ async function boot(): Promise<void> {
   const title = h("button", { class: "cn-project-name", type: "button", title: "Projects" });
   const sidebarBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Projects", "aria-label": "Projects" });
   sidebarBtn.innerHTML = I.sidebar;
-  const topLeft = h("div", { class: "cn-topleft cn-ui" }, sidebarBtn, title);
+  const crumb = h("button", { class: "cn-crumb", type: "button", hidden: true });
+  crumb.addEventListener("click", () => { void openParent(); });
+  const topLeft = h("div", { class: "cn-topleft cn-ui" }, sidebarBtn, crumb, h("span", { class: "cn-crumb-sep", "aria-hidden": "true" }, "›"), title);
   document.body.append(topLeft);
   const sidebar = new Sidebar(document.body, projects, {
     openSettings: () => modal.open(),
@@ -131,7 +171,11 @@ async function boot(): Promise<void> {
   const buildBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Build a graph (/)", "aria-label": "Build a graph" });
   buildBtn.innerHTML = I.sparkle;
   buildBtn.addEventListener("click", () => promptBar.summon());
-  const topRight = h("div", { class: "cn-topright cn-ui" }, buildBtn, outlineBtn, mapBtn);
+  const timelineBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Timeline (⇧Y)", "aria-label": "Timeline" });
+  timelineBtn.innerHTML = I.timeline;
+  timelineBtn.addEventListener("click", () => board.timeline.toggle());
+  board.root.addEventListener("cn-timeline", () => timelineBtn.classList.toggle("is-active", board.timeline.isOpen));
+  const topRight = h("div", { class: "cn-topright cn-ui" }, buildBtn, timelineBtn, outlineBtn, mapBtn);
   document.body.append(topRight);
 
   const hint = h("div", { class: "cn-empty-hint" },
@@ -174,6 +218,21 @@ async function boot(): Promise<void> {
   projects.onChange(() => {
     const cur = projects.current;
     title.textContent = cur?.title || "Untitled";
+    // A subgraph names the project it came from, and that project's nodes
+    // link to the graphs made from them.
+    const parent = projects.meta(cur?.parent?.projectId);
+    crumb.hidden = !parent;
+    crumb.textContent = parent?.title || "";
+    crumb.title = parent ? `Made from “${parent.title}” · click to go back to its node` : "";
+    const subs = new Map<string, SubgraphLink[]>();
+    if (cur) {
+      for (const m of projects.children(cur.id)) {
+        if (!m.parentNodeId) continue;
+        const list = subs.get(m.parentNodeId) ?? subs.set(m.parentNodeId, []).get(m.parentNodeId)!;
+        list.push({ projectId: m.id, title: m.focus || m.title });
+      }
+    }
+    state.setSubgraphs(subs);
     document.title = cur ? `${cur.title} — Conspiracy` : "Conspiracy";
     promptBar.setPrompt(cur?.prompt ?? "");
     if (cur && cur.id !== openedId) {

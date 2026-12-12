@@ -10,6 +10,7 @@ import { getShapeBounds, unionBounds } from "./utils";
 import { I } from "../ui/icons";
 import { isPrimaryMod } from "../platform/env";
 import { bezier } from "./edge-geometry";
+import { needsFill } from "./node-view";
 
 interface Btn { icon: string; title: string; run: (e: MouseEvent) => void; cls?: string }
 
@@ -61,10 +62,13 @@ export class SelectionToolbar {
     const nodes = sel.filter((s) => s.type === "node");
     if (sel.length === 1 && nodes.length === 1) {
       const id = nodes[0].id;
+      if (needsFill(nodes[0])) {
+        out.push({ icon: I.sparkle, title: "Fill in with AI (⌘↩ in the title)", run: () => b.hooks.fillNode(id) });
+      }
       out.push(
-        { icon: I.sparkle, title: "Fill in with AI (⌘↩ in the title)", run: () => b.hooks.fillNode(id) },
         { icon: I.branch, title: "Generate connections (⌘-click to give instructions)", run: (e) => b.hooks.expandNode(id, isPrimaryMod(e), { x: e.clientX, y: e.clientY }) },
         { icon: I.lineage, title: "Lineage view: its ancestors and descendants in a line (⇧L)", run: () => b.lineage.open(id) },
+        { icon: I.subgraph, title: "Create subgraph: a new graph built from this node, linked to this one", run: () => b.hooks.createSubgraph(id) },
       );
     }
     const free = b.freeSelection().length;
@@ -108,7 +112,8 @@ export class SelectionToolbar {
     const hidden = !b || st.tool === "pen" || this.board.editor.active?.kind === "edge";
     this.el.classList.toggle("is-hidden", hidden);
     if (hidden || !b) return;
-    const sig = `${st.selectedEdgeId}|${[...st.selectedIds].join(",")}|${st.edges.length}`;
+    const one = st.selectedIds.size === 1 ? st.getNode([...st.selectedIds][0]) : undefined;
+    const sig = `${st.selectedEdgeId}|${[...st.selectedIds].join(",")}|${st.edges.length}|${one ? needsFill(one) : ""}`;
     if (sig !== this.signature) {
       this.signature = sig;
       this.el.replaceChildren(...this.buttons().map((btn) => {

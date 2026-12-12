@@ -13,6 +13,7 @@
 import type { Board } from "./board";
 import type { LineageNode } from "./types";
 import { createShapeElement, updateShapeElement } from "./node-view";
+import { linkInfo } from "./node-layer";
 import { I } from "../ui/icons";
 
 const MAX_DEPTH = 40;
@@ -71,6 +72,7 @@ export class LineageView {
 
   open(id: string): void {
     if (!this.board.state.getNode(id)) return;
+    this.board.timeline.close();
     if (!this.el) this.build();
     this.focusId = id;
     this.render(true);
@@ -211,15 +213,8 @@ export class LineageView {
     // Within a column keep the canvas's top-to-bottom order.
     for (const list of columns.values()) list.sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
 
-    const linked = new Set<string>();
-    const targets = new Map<string, string>();
-    for (const e of st.edges) {
-      if (!e.fromLink) continue;
-      linked.add(e.fromLink);
-      const t = st.getNode(e.to)?.title || "Untitled";
-      const prev = targets.get(e.fromLink);
-      targets.set(e.fromLink, prev ? `${prev}, ${t}` : t);
-    }
+    const { linked, targets, relations } = linkInfo(st);
+
     const keep = this.svg;
     this.row.replaceChildren(keep);
     const order = [...columns.keys()].sort((a, b) => a - b);
@@ -231,7 +226,7 @@ export class LineageView {
         const card = createShapeElement(n);
         updateShapeElement(card, n, {
           selected: false, busy: null, busyLinks: new Set(), editing: null,
-          linkedLinks: linked, linkTargets: targets, refPending: false, faded: false,
+          linkedLinks: linked, linkTargets: targets, linkRelations: relations, subgraphs: [], refPending: false, faded: false,
           chatOpen: false, chatStream: undefined,
         });
         card.style.transform = "";

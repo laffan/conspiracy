@@ -19,6 +19,9 @@ export const CONTENT_KEYS = new Set(["shapes", "edges", "layers"]);
 
 export interface ChangeDetail { keys: string[] }
 
+/** A project made from a node, shown on that node as a way to open it. */
+export interface SubgraphLink { projectId: string; title: string }
+
 const DEFAULT_LAYER: Layer = { id: "layer_ink", name: "Ink", locked: false, hidden: false };
 
 export class BoardState extends EventTarget {
@@ -48,6 +51,8 @@ export class BoardState extends EventTarget {
   chatStreams = new Map<string, string>();
   /** Node kinds the outline's filter has switched off: faded on the canvas. */
   fadedKinds = new Set<string>();
+  /** Subgraphs made from each node (other projects; set by the app). */
+  subgraphs = new Map<string, SubgraphLink[]>();
 
   private pending = new Set<string>();
   private flushQueued = false;
@@ -392,6 +397,13 @@ export class BoardState extends EventTarget {
     if (next.size === this.fadedKinds.size && [...next].every((k) => this.fadedKinds.has(k))) return;
     this.fadedKinds = next;
     this.notify("busy");
+  }
+
+  setSubgraphs(map: Map<string, SubgraphLink[]>): void {
+    const key = (m: Map<string, SubgraphLink[]>) => JSON.stringify([...m].sort((a, b) => a[0].localeCompare(b[0])));
+    if (key(map) === key(this.subgraphs)) return;
+    this.subgraphs = map;
+    this.notify("subgraphs");
   }
 
   isFaded(s: Shape | undefined): boolean {

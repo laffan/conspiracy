@@ -32,6 +32,11 @@ outline, flowchart navigation) is ported from the Notebook in
     it leads to, and clicking it goes to that node. Removing a row (× on
     hover) removes the connections that leave from it; undo brings them
     back.
+  - A row that carries connections shows their labels at its right
+    ("draws on", "critiques"), the same labels as on the edges.
+- **Kinds.** A node with a kind (person, work, concept…) has a header band
+  in that kind's colour, holding the kind and the year. Click the kind to
+  change it. The outline's dots use the same colours.
 - **Edges.** Drag from any dot to connect two nodes. Drop on an empty spot to
   create a new node there. A node can have any number of incoming and
   outgoing connections, and every connection has a dot where it leaves and
@@ -108,7 +113,50 @@ outline, flowchart navigation) is ported from the Notebook in
   trackpad or hovering Pencil.
 - **Manual nodes.** With the Node tool (N), click to place a node and type a
   title. Then fill in the rest yourself, or press **Fill** (⌘↩ in the title)
-  to have the AI complete only the empty fields.
+  to have the AI complete only the empty fields. The Fill buttons (on the
+  node and in the selection toolbar) show only while the node is missing
+  its summary or any labelled link.
+- **Subgraphs.** The subgraph button in a node's selection toolbar makes a
+  new graph from that node, linked to the current one.
+  - A dialog shows the node beside a box for how the new graph should use
+    it: "intellectual influences" and "who they influenced" lead to very
+    different graphs from the same person. Suggestions come from the
+    node's kind and its own links.
+  - The AI builds the new graph from the node outward in that direction.
+    It is told where the node sits in the original map (its subject, the
+    path to the node and its connections). The node keeps its kind, date,
+    sources and photo in the new graph.
+  - In Projects the subgraph is indented under the project it came from.
+    Deleting that project keeps its subgraphs as projects of their own.
+  - The original node gets a button for each subgraph made from it. In
+    the subgraph, the original project's name appears before its own at the
+    top left; clicking it goes back to the node.
+- **Timeline.** The timeline button at the top right (or ⇧Y) shows the
+  graph's nodes along a line of years, over the faded canvas.
+  - People are strips from birth to death. A strip runs to the present for
+    the living, and fades out when the end is unknown. A tick on a strip
+    marks each of that person's works on the map.
+  - Works are points at their first publication. Concepts and theories
+    are points when they were put forward. Movements, institutions and
+    events are strips when they have an end, points otherwise. Rough dates
+    (c., a decade, a century) have soft ends or hollow points.
+  - Each kind has its own band, packed so that labels don't overlap.
+  - Hovering shows the node's summary. For a work it adds its author's age
+    at publication; for a person, their works with the age at each.
+  - Clicking an item shows its connections as lines (the rest fades) and
+    selects the node. Double-clicking (or double-tapping) goes to it on the
+    canvas.
+  - Drag or scroll to move along. Pinch, ⌘ / ⌥ + wheel, or + / − zoom; 0
+    fits the whole span. Esc clears the selection, then closes.
+  - Dates come from the nodes. The AI now gives years with every node it
+    writes (birth and death, publication, start and end). Otherwise the
+    year label is read: "1998", "1866–1929", "b. 1950", "c. 1920s",
+    "384–322 BCE", "early 20th century". Editing a node's year label
+    replaces its years with what the new label says.
+  - Nodes with no date are listed under the timeline; click one to give it
+    a year. **Find dates** asks the AI for the years of those, and of nodes
+    dated only roughly. It leaves a year empty rather than guess, and a
+    node with no year label gets one from the answer.
 - **Paste.**
   - Text pastes into whichever field you are editing. Pasting a multi-line
     list into a link becomes several links.
@@ -206,6 +254,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | ⇧T | Line up the selected maps, or all of them |
 | Esc | Cancel a drag; otherwise back to Select, then clear the selection |
 | ⇧L | Lineage view of the selected node |
+| ⇧Y | Timeline |
 | 1 / 2 | Fit all / fit selection |
 | ⌘= ⌘- ⌘0 | Zoom in / out / 100% |
 | ⌘\\ | Projects sidebar |
@@ -378,13 +427,13 @@ The build uses relative asset paths, so it works from
 index.html               entry for both targets
 src/main.ts              wiring: board, AI, sidebar, settings, toolbar
 src/canvas/              board, nodes, edges, pointer/keyboard/clipboard,
-                         outline, minimap, layout, lineage view; ink/ is
-                         Hush's ink engine
+                         outline, minimap, layout, lineage view, timeline and
+                         dates; ink/ is Hush's ink engine
 src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, actions
 src/refs/                DOI / PDF lookup (Crossref, OpenAlex), the Source button, and
                          photos of people (Wikipedia, Wikidata)
-src/ui/                  sidebar, settings modal, toolbar, subject bar, popovers,
-                         in-app browser, tooltips
+src/ui/                  sidebar, settings modal, subgraph dialog, toolbar,
+                         subject bar, popovers, in-app browser, tooltips
 src/platform/            Tauri vs web: storage, files, HTTP, clipboard, Pencil, ⌘Z bridge
 src-tauri/               Tauri 2 shell (src/browser.rs: in-app browser),
                          tauri-plugin-pencil, tauri-plugin-browser-view

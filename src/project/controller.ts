@@ -9,7 +9,7 @@
 import { BoardState, CONTENT_KEYS } from "../canvas/state";
 import { generateId } from "../canvas/utils";
 import { projectStore } from "../platform/storage";
-import { newProject, parseProject, type ProjectFile, type ProjectMeta } from "./model";
+import { newProject, parseProject, type ProjectFile, type ProjectMeta, type SubgraphParent } from "./model";
 
 const LAST_KEY = "conspiracy.lastProject";
 const CONTENT_DELAY = 700;
@@ -86,6 +86,30 @@ export class ProjectController {
     await this.refreshList();
     await this.open(file.id);
     return file;
+  }
+
+  /** A new project made from a node of the open one, listed under it. */
+  async createSubgraph(opts: { title: string; prompt: string; parent: SubgraphParent; focus: string }): Promise<ProjectFile> {
+    await this.flush();
+    const file: ProjectFile = {
+      ...newProject(generateId("p"), opts.title.trim().slice(0, 120) || "Untitled"),
+      prompt: opts.prompt,
+      parent: opts.parent,
+      focus: opts.focus,
+    };
+    await projectStore.save(file);
+    await this.refreshList();
+    await this.open(file.id);
+    return file;
+  }
+
+  /** Subgraphs of a project, oldest first. */
+  children(id: string): ProjectMeta[] {
+    return this.list.filter((m) => m.parentId === id).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  meta(id: string | undefined): ProjectMeta | undefined {
+    return id ? this.list.find((m) => m.id === id) : undefined;
   }
 
   async rename(id: string, title: string): Promise<void> {

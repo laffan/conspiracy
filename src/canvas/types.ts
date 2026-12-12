@@ -107,6 +107,8 @@ export interface LineageNode extends ShapeBase {
   kind?: NodeKind;
   /** Free-form date label ("1998", "c. 1920s"). */
   year?: string;
+  /** The same as years, for the timeline (dates.ts). */
+  dates?: NodeDates;
   links: NodeLink[];
   /** Thumbnail as a data URL. */
   image?: string;
@@ -124,6 +126,17 @@ export interface LineageNode extends ShapeBase {
   portraitLookup?: "none";
   /** Follow-up questions about the node and the AI's answers. */
   chat?: ChatMessage[];
+}
+
+/** When a node happened, in years (negative for BCE): a person's birth and
+ *  death, a work's first publication, when a concept or theory was put
+ *  forward, a movement's, institution's or event's start and end. `label`
+ *  is the year label they go with: once the label is edited they no
+ *  longer apply, and the label itself is read instead. */
+export interface NodeDates {
+  start?: number;
+  end?: number;
+  label: string;
 }
 
 export interface ChatMessage {

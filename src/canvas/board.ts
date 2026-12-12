@@ -25,6 +25,7 @@ import type { ShimState } from "./ink/sync-shim-types";
 import { installPointer } from "./pointer";
 import { FieldEditor } from "./editing";
 import { LineageView } from "./lineage";
+import { TimelineView } from "./timeline";
 import { installSelectionLink } from "./selection-link";
 
 export const MIN_ZOOM = 0.08;
@@ -49,6 +50,12 @@ export interface BoardHooks {
   removePortrait(nodeId: string): void;
   /** A web address or DOI pasted onto a selected node. */
   pasteRef(nodeId: string, text: string): boolean;
+  /** Make a new graph from a node (asks how to use it first). */
+  createSubgraph(nodeId: string): void;
+  /** Open a subgraph made from a node. */
+  openProject(projectId: string): void;
+  /** Ask the AI for the years of these nodes (timeline). */
+  findDates(nodeIds: string[]): Promise<void>;
   toast(message: string): void;
 }
 
@@ -61,6 +68,7 @@ export class Board {
   readonly edges: EdgeLayer;
   readonly editor: FieldEditor;
   readonly lineage: LineageView;
+  readonly timeline: TimelineView;
   /** Places the lineage nodes (arranger.ts). */
   readonly arranger: Arranger;
   private cancellers = new Set<() => boolean>();
@@ -98,6 +106,7 @@ export class Board {
     this.nodes = new NodeLayer(this.world, state);
     this.editor = new FieldEditor(this);
     this.lineage = new LineageView(this);
+    this.timeline = new TimelineView(this);
     this.arranger = new Arranger(this);
 
     this.cleanup.push(state.onChange((keys) => {
@@ -201,7 +210,7 @@ export class Board {
     const keys = this.dirty;
     this.dirty = new Set();
     const has = (...k: string[]) => k.some((x) => keys.has(x));
-    if (has("shapes", "selectedIds", "busy", "edges", "theme")) this.nodes.sync();
+    if (has("shapes", "selectedIds", "busy", "edges", "theme", "subgraphs")) this.nodes.sync();
     if (has("shapes", "edges", "selectedIds", "sizes", "theme", "busy")) this.edges.render();
     if (has("camera", "viewport")) this.applyCamera();
     for (const fn of this.renderListeners) fn(keys);

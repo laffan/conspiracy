@@ -14,6 +14,15 @@ export interface ProjectFile {
   edges: Edge[];
   layers: Layer[];
   camera?: Camera;
+  /** A subgraph: the project and node it was made from. */
+  parent?: SubgraphParent;
+  /** For a subgraph: how the researcher asked for the node to be used. */
+  focus?: string;
+}
+
+export interface SubgraphParent {
+  projectId: string;
+  nodeId: string;
 }
 
 export interface ProjectMeta {
@@ -23,6 +32,9 @@ export interface ProjectMeta {
   createdAt: number;
   updatedAt: number;
   nodeCount: number;
+  parentId?: string;
+  parentNodeId?: string;
+  focus?: string;
 }
 
 export function metaOf(p: ProjectFile): ProjectMeta {
@@ -30,6 +42,9 @@ export function metaOf(p: ProjectFile): ProjectMeta {
     id: p.id, title: p.title, prompt: p.prompt,
     createdAt: p.createdAt, updatedAt: p.updatedAt,
     nodeCount: p.shapes.filter((s) => s.type === "node").length,
+    parentId: p.parent?.projectId,
+    parentNodeId: p.parent?.nodeId,
+    focus: p.focus,
   };
 }
 
@@ -60,5 +75,9 @@ export function parseProject(value: unknown): ProjectFile {
     edges: v.edges as Edge[],
     layers: Array.isArray(v.layers) ? (v.layers as Layer[]) : [],
     camera: v.camera,
+    parent: v.parent && typeof v.parent === "object" && v.parent.projectId
+      ? { projectId: String(v.parent.projectId), nodeId: String(v.parent.nodeId || "") }
+      : undefined,
+    focus: typeof v.focus === "string" ? v.focus : undefined,
   };
 }

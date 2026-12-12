@@ -37,6 +37,39 @@ The first node is the subject itself. From it, expand outward across the most li
 Every node other than the first must be reachable from the first by following connections from "from" to "to".${instruction ? `\n\nAdditional instructions from the researcher: ${instruction}` : ""}`;
 }
 
+/** Where a node stands in its graph, written out for a subgraph made
+ *  from it (the board is about to switch to the new project). */
+export function subgraphContext(st: BoardState, nodeId: string, subject: string): string {
+  const node = st.getNode(nodeId);
+  if (!node) return "";
+  const title = (id: string) => st.getNode(id)?.title || "(untitled)";
+  const into = st.incoming(nodeId).filter((e) => st.getNode(e.from)).map((e) => `- ${title(e.from)} —${e.label || "?"}→ ${node.title}`);
+  const out = st.outgoing(nodeId).filter((e) => st.getNode(e.to)).map((e) => `- ${node.title} —${e.label || "?"}→ ${title(e.to)}`);
+  const chain = ancestry(st, nodeId).map(describe).join(" → ");
+  return [
+    subject ? `The existing map started from: ${subject}` : "",
+    `Path to the node on that map: ${chain}`,
+    node.summary ? `Its summary there: ${node.summary}` : "",
+    node.creators ? `Creators: ${node.creators}` : "",
+    `Its connections there:\n${[...into, ...out].slice(0, 40).join("\n") || "(none)"}`,
+  ].filter(Boolean).join("\n");
+}
+
+export function subgraphPrompt(node: LineageNode, focus: string, context: string, maxNodes: number, maxDepth: number): string {
+  return `Build a new lineage graph from one node of an existing map, in the direction the researcher asks for.
+
+The node: ${describe(node)}
+${context}
+
+How the researcher wants this node used in the new graph: "${focus}"
+
+Read that direction carefully: it decides which way the graph runs. For example, for a person, "intellectual influences" means the people, works and ideas they drew on, while "influenced" means those who drew on them; the two graphs should share almost nothing. The node's role on the existing map does not limit the new graph.
+
+The first node is the node itself, with the same title ("${node.title}"). From it, follow the researcher's direction outward. Go up to ${maxDepth} levels out and use at most ${maxNodes} nodes in total, in whatever configuration suits the direction. Fewer, well-chosen nodes are better than padding.
+
+Every node other than the first must be reachable from the first by following connections from "from" to "to". "from" is the node nearer the first node; each label must read naturally as "<from> <label> <to>" in that direction, e.g. "draws on" or "studied under" towards sources, "influenced" or "taken up by" towards successors. Give the first node a summary and links that fit this direction.`;
+}
+
 /** Root-to-node chain (via first parents) for context. */
 export function ancestry(st: BoardState, id: string): LineageNode[] {
   const chain: LineageNode[] = [];
@@ -154,4 +187,18 @@ Connections out of it:
 ${out.join("\n") || "(none)"}
 
 Other nodes on the map: ${others.join("; ") || "(none)"}`;
+}
+
+/** Years for nodes on the timeline. */
+export function datesPrompt(nodes: LineageNode[], subject: string): string {
+  const lines = nodes.map((n) => `- [${n.id}] ${describe(n)}${n.creators ? `, by ${n.creators}` : ""}${n.summary ? ` — ${n.summary}` : ""}`);
+  return `${subject ? `The map is about: ${subject}\n` : ""}Give the years of each of these nodes, for a timeline:
+- a person: birth and death years (no end year if they are alive);
+- a work: the year of first publication (or completion), no end year;
+- a concept or theory: the year it was first put forward, no end year;
+- a movement, institution or event: the years it began and ended (no end year if it continues).
+
+Use years as plain numbers, negative for BCE. Leave a year empty rather than guess; a decade or period you are sure of may be given by its first year. Where a node already has a date label, keep to it unless it is plainly wrong.
+
+${lines.join("\n")}`;
 }

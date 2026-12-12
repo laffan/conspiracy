@@ -98,6 +98,28 @@
 
 .cn-thumb:empty { display: none; }
 
+/* Graphs made from a node (subgraphs), under its summary and sources. */
+.cn-subgraphs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.cn-subgraphs.is-empty, .cn-subgraphs:empty { display: none; }
+.cn-subgraph {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border: 1px solid color-mix(in srgb, var(--kind, var(--accent)) 45%, var(--hairline));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--kind, var(--accent)) 9%, var(--node-bg));
+  color: var(--fg);
+  font-family: var(--ui-font);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cn-subgraph svg { flex: none; width: 13px; height: 13px; color: var(--muted); }
+.cn-subgraph span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cn-subgraph:hover { border-color: var(--accent); }
+
 /* A person's photo (refs/portraits.ts), floated beside title and summary. */
 .cn-portrait { display: none; }
 .cn-node.has-portrait .cn-portrait {
@@ -173,6 +195,30 @@
   vertical-align: 1px;
   background: var(--kind, var(--faint));
 }
+/* A node with a kind has a header band in the kind's colour, deepened
+   so white text stays legible on every kind (the outline's dots keep the
+   plain colour). */
+.cn-meta.is-band {
+  --kind-head: color-mix(in srgb, var(--kind, #9a9a9a) 75%, #000);
+  margin: -10px -14px 8px;
+  padding: 5px 14px 4px;
+  min-height: 0;
+  background: var(--kind-head);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  color: #fff;
+  font-weight: 600;
+}
+.cn-meta.is-band .cn-kind::before { content: none; }
+.cn-meta.is-band .cn-kind:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+.cn-meta.is-band .cn-year { font-weight: 500; color: rgba(255, 255, 255, 0.88); }
+.cn-node.is-selected .cn-meta.is-band .cn-year:empty::before,
+.cn-meta.is-band .cn-year.is-editing:empty::before { color: rgba(255, 255, 255, 0.55); }
+.cn-meta.is-band .cn-year.is-editing { caret-color: #fff; }
+.cn-meta.is-band ~ .cn-thumb img { margin-top: -8px; border-radius: 0; }
+/* A plain (unbanded) year row above a pasted image: the image goes below it. */
+.cn-node.has-image .cn-meta:not(.is-band):not(.is-empty) ~ .cn-thumb img,
+.cn-node.has-image.is-selected .cn-meta.is-empty ~ .cn-thumb img,
+.cn-node.has-image.is-editing-year .cn-meta:not(.is-band) ~ .cn-thumb img { margin-top: 4px; border-radius: 0; }
 .cn-year { text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .cn-year:empty::before { content: none; }
 .cn-node.is-selected .cn-year:empty::before, .cn-year.is-editing:empty::before { content: "year"; color: var(--faint); }
@@ -268,6 +314,22 @@
 .cn-link-label:not(.is-editing):hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .cn-link-label:not(:empty)::after { content: " →"; color: var(--faint); }
 .cn-link-label.is-editing::after { content: none; }
+/* The label of the connections leaving from a row, as on the edge. */
+.cn-link-rel {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px 1px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--hairline);
+  font-family: var(--ui-font);
+  font-size: var(--edge-label-size);
+  line-height: 1.45;
+  color: var(--muted);
+}
+.cn-link-rel:empty { display: none; }
 .cn-link-remove {
   display: none;
   width: 18px;
@@ -327,6 +389,7 @@
 .cn-node-actions.wants-fill { display: flex; }
 .cn-node:not(.is-selected) .cn-node-actions.wants-fill .cn-action:not(.cn-action-fill) { display: none; }
 .cn-node.is-busy .cn-node-actions { display: none; }
+.cn-node-actions.no-fill .cn-action-fill { display: none; }
 .cn-action {
   display: inline-flex;
   align-items: center;
@@ -859,6 +922,11 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 .cn-lineage-card .cn-node-actions, .cn-lineage-card .cn-dot, .cn-lineage-card .cn-node-dot,
 .cn-lineage-card .cn-resize, .cn-lineage-card .cn-chat, .cn-lineage-card .cn-link-remove,
 .cn-lineage-card .cn-portrait-remove, .cn-lineage-card .cn-busy { display: none !important; }
+.cn-shape.cn-static-card { position: relative; }
+.cn-static-card * { pointer-events: none; }
+.cn-static-card .cn-node-actions, .cn-static-card .cn-dot, .cn-static-card .cn-node-dot,
+.cn-static-card .cn-resize, .cn-static-card .cn-chat, .cn-static-card .cn-link-remove,
+.cn-static-card .cn-portrait-remove, .cn-static-card .cn-busy, .cn-static-card .cn-chat-badge { display: none !important; }
 .cn-lineage-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .cn-lineage-card.is-focus { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
 
@@ -884,3 +952,162 @@ body.outline-open .cn-minimap { right: calc(var(--outline-w, 280px) + 22px + var
 .cn-sel-link svg { width: 14px; height: 14px; }
 .cn-sel-link:hover { background: var(--accent); }
 .cn-link.is-new .cn-link-label { background: var(--accent-soft); border-radius: 4px; transition: background 0.6s; }
+
+/* ---------- timeline view (timeline.ts) ---------- */
+.cn-board.is-timeline .cn-world, .cn-board.is-timeline .cn-ink-host { opacity: 0.08; filter: grayscale(1); transition: opacity 0.2s; }
+.cn-board.is-timeline .cn-seltool { display: none; }
+.cn-timeline {
+  position: fixed;
+  top: calc(56px + var(--safe-top, 0px));
+  left: calc(10px + var(--safe-left, 0px));
+  right: calc(10px + var(--safe-right, 0px));
+  bottom: calc(66px + var(--safe-bottom, 0px));
+  z-index: 15;
+  display: flex;
+  font-family: var(--ui-font);
+  font-size: 13px;
+}
+body.timeline-open .cn-minimap { display: none; }
+body.outline-open .cn-timeline { right: calc(var(--outline-w, 280px) + 22px + var(--safe-right, 0px)); }
+.cn-tl-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.cn-tl-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--hairline); }
+.cn-tl-icon svg { display: block; width: 17px; height: 17px; color: var(--accent); }
+.cn-tl-title { font-weight: 600; }
+.cn-tl-count { margin-left: 6px; color: var(--muted); }
+.cn-tl-spacer { flex: 1; }
+.cn-tl-find { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-right: 6px; }
+.cn-tl-find svg { width: 14px; height: 14px; color: var(--accent); }
+.cn-tl-find[hidden] { display: none; }
+.cn-tl-scroll {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  touch-action: none;
+  cursor: grab;
+  overscroll-behavior: contain;
+}
+.cn-tl-scroll:active { cursor: grabbing; }
+.cn-tl-canvas { position: relative; min-width: 100%; min-height: 100%; }
+.cn-tl-empty { padding: 40px; color: var(--muted); text-align: center; }
+.cn-tl-grid { position: absolute; left: 0; top: 0; pointer-events: none; }
+.cn-tl-grid line { stroke: var(--hairline); stroke-width: 1; }
+.cn-tl-grid .cn-tl-now { stroke: var(--accent); stroke-dasharray: 3 4; opacity: 0.6; }
+.cn-tl-axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 30px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(6px);
+}
+.cn-tl-tick {
+  position: absolute;
+  top: 8px;
+  transform: translateX(-50%);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cn-tl-tick.is-now { color: var(--accent); top: 16px; font-size: 10px; }
+.cn-tl-band { position: absolute; left: 0; z-index: 1; pointer-events: none; border-top: 1px dashed var(--hairline); }
+.cn-tl-band:first-of-type { border-top: 0; }
+.cn-tl-band-label {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  padding: 6px 12px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cn-tl-item { position: absolute; z-index: 2; height: 22px; display: flex; align-items: center; cursor: pointer; white-space: nowrap; transition: opacity 0.15s; }
+.cn-tl-item.is-faded { opacity: 0.25; }
+.cn-tl-canvas.has-selection .cn-tl-item:not(.is-selected):not(.is-related) { opacity: 0.22; }
+/* A strip: a life, or anything with a start and an end. */
+.cn-tl-bar .cn-tl-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--kind) 75%, #000);
+  overflow: hidden;
+}
+.cn-tl-bar.is-fading .cn-tl-fill { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 46px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 46px), transparent); border-radius: 11px 0 0 11px; }
+.cn-tl-bar.is-approx .cn-tl-fill { -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
+.cn-tl-bar .cn-tl-label { position: relative; padding: 0 10px; color: #fff; font-weight: 600; font-size: 12px; }
+.cn-tl-bar.is-outside .cn-tl-label { position: absolute; left: calc(100% + 8px); padding: 0; color: var(--fg); }
+.cn-tl-work-tick { position: absolute; top: 4px; bottom: 4px; width: 2px; margin-left: -1px; border-radius: 1px; background: rgba(255, 255, 255, 0.75); }
+.cn-tl-bar.is-selected .cn-tl-fill { box-shadow: inset 0 0 0 2px var(--bg), 0 0 0 2px var(--accent); }
+/* A point: a work's publication, or anything dated by one year. */
+.cn-tl-point { gap: 6px; margin-left: -6px; }
+.cn-tl-mark { flex: none; width: 11px; height: 11px; border-radius: 50%; background: color-mix(in srgb, var(--kind) 75%, #000); box-shadow: 0 0 0 2px var(--bg); }
+.cn-tl-point.is-work .cn-tl-mark { border-radius: 2px; transform: rotate(45deg) scale(0.9); }
+.cn-tl-point.is-approx .cn-tl-mark { background: var(--bg); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--kind) 75%, #000); }
+.cn-tl-point .cn-tl-label { font-weight: 600; font-size: 12px; color: var(--fg); }
+.cn-tl-date { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cn-tl-point.is-selected .cn-tl-mark { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.cn-tl-item:hover .cn-tl-label { text-decoration: underline; text-underline-offset: 2px; }
+.cn-tl-bar:not(.is-outside):hover .cn-tl-label { text-decoration-color: rgba(255, 255, 255, 0.7); }
+.cn-tl-links { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; overflow: visible; }
+.cn-tl-links path { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0.75; }
+.cn-tl-links text { fill: var(--accent); font-size: 10.5px; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.cn-tl-undated {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--hairline);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.cn-tl-undated[hidden] { display: none; }
+.cn-tl-undated-label { flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.cn-tl-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.cn-tl-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--kind); }
+.cn-tl-chip:hover { border-color: var(--accent); }
+.cn-tl-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 50;
+  max-width: 300px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.cn-tl-tip[hidden] { display: none; }
+.cn-tl-tip-meta { font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.cn-tl-tip-title { font-weight: 600; margin: 1px 0 3px; }
+.cn-tl-tip-summary { color: color-mix(in srgb, var(--fg) 80%, transparent); }
+.cn-tl-tip-age { margin-top: 3px; color: var(--muted); font-size: 11.5px; }

@@ -814,6 +814,7 @@ export function installPointer(board: Board): () => void {
     const at = { x: e.clientX, y: e.clientY };
     switch (btn.dataset.action) {
       case "fill": board.hooks.fillNode(id); return;
+      case "open-subgraph": if (btn.dataset.project) board.hooks.openProject(btn.dataset.project); return;
       case "set-ref": board.hooks.editRef(id, at); return;
       case "open-portrait": {
         const p = st.getNode(id)?.portrait;

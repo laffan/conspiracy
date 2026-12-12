@@ -745,23 +745,23 @@ export function installPointer(board: Board): () => void {
     e.preventDefault();
     const r = root.getBoundingClientRect();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-    // A trackpad pinch arrives as ctrl+wheel (WebKit and Chromium on macOS):
-    // it always zooms. Otherwise the setting decides, ⌘ / ⌥ swap it, and ⇧
-    // (or a sideways swipe) moves sideways.
+    // A two-finger swipe or the wheel moves the canvas, up and down and
+    // sideways (⇧ turns a wheel sideways). ⌘ + wheel zooms. A trackpad
+    // pinch arrives as ctrl+wheel (WebKit and Chromium on macOS) and zooms
+    // too, as does Ctrl + wheel on Windows and Linux.
     const pinch = e.ctrlKey;
-    const swap = e.metaKey || e.altKey;
-    const zoom = pinch || (board.wheelMode === "zoom") !== swap;
-    if (zoom && !(e.shiftKey && !pinch)) {
+    if ((pinch || e.metaKey) && !(e.shiftKey && !pinch)) {
       if (pinch) lastWheelPinch = performance.now();
-      // A sideways swipe in zoom mode still pans sideways.
+      // A sideways swipe with ⌘ still moves sideways.
       if (!pinch && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         const c = st.camera;
         board.setCamera({ ...c, x: c.x - e.deltaX * unit });
         return;
       }
-      // Pinch deltas are small and fine-grained; wheel notches are ~100px.
-      const k = pinch ? 0.01 : 0.0022;
+      // Pinch deltas are small and fine-grained; wheel notches (Ctrl or ⌘ +
+      // a mouse wheel) are ~100px.
       const dy = Math.max(-120, Math.min(120, e.deltaY * unit));
+      const k = pinch && Math.abs(dy) < 50 ? 0.01 : 0.0022;
       board.zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-dy * k));
       return;
     }

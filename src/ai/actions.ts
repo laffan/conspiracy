@@ -120,7 +120,7 @@ export class AIController {
     if (!subject || !this.ready()) return;
     this.host.setSubject(subject);
     const view = this.host.view();
-    await this.buildGraph({ title: subject }, (ai) => graphPrompt(subject, ai.maxNodes, ai.maxDepth, view, instruction), false,
+    await this.buildGraph({ title: subject }, (ai) => graphPrompt(subject, ai.maxNodes, ai.maxDepth, ai.maxPerLevel, view, instruction), false,
       view === "timeline" ? "Building the timeline" : "Building the lineage");
   }
 
@@ -134,7 +134,7 @@ export class AIController {
       creators: source.creators, ref: source.ref, portrait: source.portrait, image: source.image,
     };
     const view = this.host.view();
-    await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth, view), true,
+    await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth, ai.maxPerLevel, view), true,
       view === "timeline" ? "Building the timeline" : "Building the lineage");
   }
 
@@ -173,7 +173,7 @@ export class AIController {
       stop();
     }
     if (!result || !st.getNode(root.id)) return;
-    const g = sanitizeGraph(result, Math.max(1, ai.maxNodes), Math.max(1, ai.maxDepth));
+    const g = sanitizeGraph(result, Math.max(1, ai.maxNodes), Math.max(1, ai.maxDepth), Math.max(1, ai.maxPerLevel));
     if (g.nodes.length === 0) {
       this.host.toast("The model returned no nodes. Try rephrasing the prompt.");
       return;
@@ -190,6 +190,7 @@ export class AIController {
       year: n.year || first.year || undefined,
       dates: n.dates ?? makeDates(first.start, first.end, n.year || first.year || undefined),
       creators: n.creators || first.creators || undefined,
+      visual: n.visual ?? (first.visual || undefined),
       links: toLinks(first.links),
     }));
     const suggested = new Map<string, string>();
@@ -434,6 +435,7 @@ export class AIController {
       // Years from the AI only go with its own year label.
       dates: n.year || (n.dates && n.dates.label === "") ? n.dates : makeDates(d.start, d.end, d.year || undefined),
       creators: n.creators || d.creators || undefined,
+      visual: n.visual ?? (d.visual || undefined),
       // Rows that only carry connections (no label) stay, ahead of the new links.
       links: n.links.some((l) => l.label.trim()) ? n.links : [...n.links, ...toLinks(d.links)],
     }));
@@ -535,6 +537,7 @@ function toNode(d: NodeDraft, at: Point): LineageNode {
     title: d.title, summary: d.summary, kind: d.kind, year: d.year || undefined,
     dates: makeDates(d.start, d.end, d.year || undefined),
     creators: d.creators || undefined,
+    visual: d.visual || undefined,
     links: toLinks(d.links),
   };
 }

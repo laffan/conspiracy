@@ -120,7 +120,12 @@ export interface LineageNode extends ShapeBase {
   ref?: NodeRef;
   /** Set when a lookup found nothing (the node then offers a search). */
   refLookup?: "none";
-  /** A person's photo, found on Wikipedia (freely licensed images only). */
+  /** A work that is something seen rather than read (a painting, a
+   *  photograph, a building, a film): it gets a picture, as a person gets
+   *  a portrait. */
+  visual?: boolean;
+  /** A person's photo, or a picture of a visual work, found on Wikipedia
+   *  (freely licensed images only). */
   portrait?: NodePortrait;
   /** Set when a portrait lookup found nothing, or the photo was removed. */
   portraitLookup?: "none";

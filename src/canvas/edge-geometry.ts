@@ -46,7 +46,19 @@ function center(b: Bounds): Pt {
 function finish(p0: Pt, out: Pt, side: EdgeGeometry["side"], entry: Pt, dir: Pt, outArm: number): EdgeGeometry {
   const tip = { ...entry };
   const p3 = { ...entry };
-  const span = Math.max(40, (Math.abs(p3.x - p0.x) + Math.abs(p3.y - p0.y)) * 0.45);
+  let span = Math.max(40, (Math.abs(p3.x - p0.x) + Math.abs(p3.y - p0.y)) * 0.45);
+  // Leaving and arriving the same way (out of one node's right side into
+  // the next one's left): a far rise or fall lengthens the arriving arm,
+  // and past a point the curve doubles back on itself. Keep the arm short
+  // enough that the line always moves forwards along `dir`. (The curve's
+  // progress along dir has Bernstein coefficients a, d − span − a, span;
+  // it never goes backwards while d − span − a ≥ −√(a·span).)
+  const d = (p3.x - p0.x) * dir.x + (p3.y - p0.y) * dir.y;
+  if (out.x * dir.x + out.y * dir.y > 0.99 && d > 0) {
+    const a = Math.min(outArm, d);
+    const u = (Math.sqrt(a) + Math.sqrt(Math.max(0, 4 * d - 3 * a))) / 2;
+    span = Math.min(span, Math.max(d * 0.5, 0.85 * u * u));
+  }
   return {
     p0,
     cp1: { x: p0.x + out.x * outArm, y: p0.y + out.y * outArm },

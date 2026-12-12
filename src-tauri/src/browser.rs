@@ -10,6 +10,15 @@
 //! - iOS: a WKWebView over the app's web view, from the local
 //!   `tauri-plugin-browser-view` (Tauri cannot add child webviews there)
 //!
+//! The rectangle is measured in the page's CSS pixels. On the desktop the
+//! page also reports its height (`vh`, window.innerHeight): where WebKit
+//! lays the page out below the title bar of a window whose content view
+//! takes the whole window, the main webview is taller than the page by
+//! that much, and a child webview, which is placed from the top of the
+//! content view, would otherwise sit that much too high, over the
+//! modal's address bar. On iOS the plugin works this out from the app's
+//! web view itself.
+//!
 //! The commands are the same on both. What the browser is showing comes
 //! back as events: `browser-state` from the desktop webview, the plugin's
 //! `state` event on iOS. Both carry `{ url, title?, loading?, canGoBack?,
@@ -57,8 +66,20 @@ mod imp {
         );
     }
 
-    pub fn open<R: Runtime>(app: &AppHandle<R>, url: &str, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    /// How far below the top of the window's content view the app's page
+    /// starts: the main webview's height less the page's. Nothing when the
+    /// page fills the webview; never more than a title bar and toolbar.
+    fn page_top<R: Runtime>(app: &AppHandle<R>, vh: Option<f64>) -> f64 {
+        let (Some(vh), Some(main)) = (vh, app.get_webview("main")) else { return 0.0 };
+        let Ok(size) = main.size() else { return 0.0 };
+        let scale = main.window().scale_factor().unwrap_or(1.0);
+        let height = size.to_logical::<f64>(scale).height;
+        (height - vh).clamp(0.0, 64.0)
+    }
+
+    pub fn open<R: Runtime>(app: &AppHandle<R>, url: &str, x: f64, y: f64, w: f64, h: f64, vh: Option<f64>) -> Result<(), String> {
         let target = parse(url)?;
+        let y = y + page_top(app, vh);
         close(app);
         let window = app.get_window("main").ok_or("The main window is not open")?;
         let app_load = app.clone();
@@ -95,8 +116,9 @@ mod imp {
         app.get_webview(LABEL).ok_or_else(|| "The browser is not open".to_string())
     }
 
-    pub fn set_bounds<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    pub fn set_bounds<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64, w: f64, h: f64, vh: Option<f64>) -> Result<(), String> {
         let wv = view(app)?;
+        let y = y + page_top(app, vh);
         wv.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(w.max(50.0), h.max(50.0))).map_err(|e| e.to_string())
     }
@@ -131,11 +153,11 @@ mod imp {
         app.state::<BrowserView<R>>()
     }
 
-    pub fn open<R: Runtime>(app: &AppHandle<R>, url: &str, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    pub fn open<R: Runtime>(app: &AppHandle<R>, url: &str, x: f64, y: f64, w: f64, h: f64, _vh: Option<f64>) -> Result<(), String> {
         let url = parse(url)?.to_string();
         plugin(app).open(url, Rect { x, y, w, h })
     }
-    pub fn set_bounds<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    pub fn set_bounds<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64, w: f64, h: f64, _vh: Option<f64>) -> Result<(), String> {
         plugin(app).set_bounds(Rect { x, y, w, h })
     }
     pub fn navigate<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
@@ -153,13 +175,17 @@ mod imp {
 }
 
 #[tauri::command]
-pub async fn browser_open<R: Runtime>(app: AppHandle<R>, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    imp::open(&app, &url, x, y, w, h)
+pub async fn browser_open<R: Runtime>(
+    app: AppHandle<R>, url: String, x: f64, y: f64, w: f64, h: f64, vh: Option<f64>,
+) -> Result<(), String> {
+    imp::open(&app, &url, x, y, w, h, vh)
 }
 
 #[tauri::command]
-pub async fn browser_set_bounds<R: Runtime>(app: AppHandle<R>, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    imp::set_bounds(&app, x, y, w, h)
+pub async fn browser_set_bounds<R: Runtime>(
+    app: AppHandle<R>, x: f64, y: f64, w: f64, h: f64, vh: Option<f64>,
+) -> Result<(), String> {
+    imp::set_bounds(&app, x, y, w, h, vh)
 }
 
 #[tauri::command]

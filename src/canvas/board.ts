@@ -1,6 +1,7 @@
 // The board: an infinite, dot-papered canvas holding the lineage graph.
 //
-//   .cn-board            the viewport (dot grid is its background)
+//   .cn-board            the viewport
+//     .cn-paper          the dot paper: fixed on screen, moved by pans only
 //     .cn-world          camera-transformed: areas, edges, nodes, notes, images
 //     .cn-ink-host       the ported Hush ink layer (above the world)
 //     .cn-overlay        screen-space chrome: marquee, drop hints
@@ -29,8 +30,12 @@ import { TimelineView } from "./timeline";
 import { installSelectionLink } from "./selection-link";
 
 export const MIN_ZOOM = 0.08;
-export const MAX_ZOOM = 4;
-const GRID = 24;
+/** Never past 100%: nodes are drawn at their natural size there. */
+export const MAX_ZOOM = 1;
+/** Dot paper spacing on screen, at every zoom. */
+const PAPER = 24;
+/** Zoomed out past the first, a set twice as dense has faded in by the second. */
+const PAPER_FADE: [number, number] = [0.6, 0.3];
 
 export interface BoardHooks {
   expandLink(nodeId: string, linkId: string, instruct: boolean, at: Point): void;
@@ -72,8 +77,6 @@ export class Board {
   /** Places the lineage nodes (arranger.ts). */
   readonly arranger: Arranger;
   private cancellers = new Set<() => boolean>();
-  /** What a wheel / two-finger swipe does (Settings → Appearance). */
-  wheelMode: "zoom" | "pan" = "zoom";
   ink: DrawingLayer | null = null;
   theme: CanvasTheme;
   pencilOnly = false;
@@ -99,7 +102,12 @@ export class Board {
     this.inkHost.className = "cn-ink-host";
     this.overlay = document.createElement("div");
     this.overlay.className = "cn-overlay";
-    this.root.append(this.world, this.inkHost, this.overlay);
+    this.paper = document.createElement("div");
+    this.paper.className = "cn-paper";
+    this.paperFine = document.createElement("div");
+    this.paperFine.className = "cn-paper-fine";
+    this.paper.append(this.paperFine);
+    this.root.append(this.paper, this.world, this.inkHost, this.overlay);
     parent.append(this.root);
 
     this.edges = new EdgeLayer(this.world, state);
@@ -219,12 +227,47 @@ export class Board {
   private applyCamera(): void {
     const c = this.state.camera;
     this.world.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
-    // Dot paper: constant dot size, spacing doubles when zoomed far out.
-    let step = GRID * c.zoom;
-    while (step < 12) step *= 2;
-    this.root.style.backgroundSize = `${step}px ${step}px`;
-    this.root.style.backgroundPosition = `${c.x}px ${c.y}px`;
+    this.movePaper(c);
     this.ink?.setCamera(c);
+  }
+
+  private readonly paper: HTMLDivElement;
+  private readonly paperFine: HTMLDivElement;
+  private paperOffset = { x: 0, y: 0 };
+  private paperCam: Camera | null = null;
+  /** The point a zoom is centred on (screen), until the next frame. */
+  private zoomFocus: Point | null = null;
+
+  /** Dot paper. Its dots keep their size and spacing on screen at every
+   *  zoom, so nothing is redrawn at a fractional size (which made them
+   *  shimmer). Panning moves it with the content. Zooming leaves it still,
+   *  apart from any pan the zoom carries (the content under the zoom's
+   *  centre moving, as in a pinch). Zoomed out, a set twice as dense fades
+   *  in between the dots: every dot of the first set is also one of the
+   *  second, so only the new ones appear. */
+  private movePaper(c: Camera): void {
+    const prev = this.paperCam;
+    this.paperCam = { ...c };
+    if (prev) {
+      let dx = c.x - prev.x, dy = c.y - prev.y;
+      if (Math.abs(prev.zoom - c.zoom) > 1e-9) {
+        const { w, h } = this.viewportSize;
+        const f = this.zoomFocus ?? { x: w / 2, y: h / 2 };
+        // Where the content that was under the focus is now.
+        dx = c.x + ((f.x - prev.x) / prev.zoom) * c.zoom - f.x;
+        dy = c.y + ((f.y - prev.y) / prev.zoom) * c.zoom - f.y;
+      }
+      const wrap = (v: number) => ((v % PAPER) + PAPER) % PAPER;
+      this.paperOffset = { x: wrap(this.paperOffset.x + dx), y: wrap(this.paperOffset.y + dy) };
+    }
+    this.zoomFocus = null;
+    // Whole device pixels, so the dots are drawn the same way every frame.
+    const dpr = window.devicePixelRatio || 1;
+    const snap = (v: number) => Math.round(v * dpr) / dpr - PAPER;
+    this.paper.style.transform = `translate3d(${snap(this.paperOffset.x)}px, ${snap(this.paperOffset.y)}px, 0)`;
+    const [from, to] = PAPER_FADE;
+    const t = Math.min(1, Math.max(0, Math.log(c.zoom / from) / Math.log(to / from)));
+    this.paperFine.style.opacity = (t * t * (3 - 2 * t)).toFixed(3);
   }
 
   applyTool(): void {
@@ -274,6 +317,7 @@ export class Board {
   }
 
   zoomAt(local: Point, factor: number): void {
+    this.zoomFocus = local;
     const c = this.state.camera;
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, c.zoom * factor));
     const k = zoom / c.zoom;
@@ -289,6 +333,7 @@ export class Board {
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * (dist / Math.max(1, startDist))));
     const wx = (startMid.x - start.x) / start.zoom;
     const wy = (startMid.y - start.y) / start.zoom;
+    this.zoomFocus = mid;
     this.setCamera({ x: mid.x - wx * zoom, y: mid.y - wy * zoom, zoom });
   }
 

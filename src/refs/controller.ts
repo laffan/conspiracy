@@ -10,7 +10,7 @@ import type { LineageNode, NodeRef } from "../canvas/types";
 import { settings } from "../settings/settings";
 import { askText } from "../ui/popover";
 import { LookupFailed, doiUrl, lookupReference, parseRefInput } from "./references";
-import { findPortrait } from "./portraits";
+import { findPortrait, findWorkPicture } from "./portraits";
 
 export class RefController {
   private running = new Map<string, AbortController>();
@@ -45,13 +45,19 @@ export class RefController {
 
   // ---------- portraits ----------
 
-  /** Look for a photo of each person among `ids` that has none yet. */
+  /** Does this node get a picture: a person, or a work that is seen? */
+  static pictured(n: LineageNode): boolean {
+    return n.kind === "person" || (n.kind === "work" && !!n.visual);
+  }
+
+  /** Look for a photo of each person, and a picture of each visual work,
+   *  among `ids` that has none yet. */
   findPortraits(ids: string[], force = false): void {
     if (!settings.value.ai.findPortraits && !force) return;
     const st = this.board.state;
     for (const id of ids) {
       const n = st.getNode(id);
-      if (!n || n.kind !== "person" || !n.title.trim() || n.portrait || this.portraits.has(id)) continue;
+      if (!n || !RefController.pictured(n) || !n.title.trim() || n.portrait || this.portraits.has(id)) continue;
       if (n.portraitLookup === "none" && !force) continue;
       void this.portrait(n);
     }
@@ -63,7 +69,7 @@ export class RefController {
     this.portraits.set(n.id, ac);
     let found: LineageNode["portrait"] | null = null;
     try {
-      found = await findPortrait(n, ac.signal);
+      found = n.kind === "person" ? await findPortrait(n, ac.signal) : await findWorkPicture(n, ac.signal);
     } catch (e) {
       // Unreachable or rate-limited: try again next time.
       if (!(e instanceof LookupFailed)) console.warn("portrait lookup failed", e);
@@ -74,7 +80,7 @@ export class RefController {
     }
     if (ac.signal.aborted) return;
     const now = st.getNode(n.id);
-    if (!now || now.title !== n.title || now.kind !== "person" || now.portrait) return;
+    if (!now || now.title !== n.title || now.kind !== n.kind || now.portrait) return;
     st.patchShape<LineageNode>(n.id, (x) => ({
       ...x,
       portrait: found ?? undefined,

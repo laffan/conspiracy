@@ -18,6 +18,10 @@ const NODE_PROPS = {
   kind: { type: "string", enum: NODE_KINDS, description: "What sort of thing this is." },
   year: str("A date label such as \"1998\", \"1920s\" or \"c. 350 BCE\"; empty string when not meaningful or not known."),
   creators: str("For a work (paper, book, chapter, film…): its authors' or editors' family names, comma-separated, e.g. \"van Dijck\". Empty string for anything that is not a work."),
+  visual: {
+    type: "boolean",
+    description: "True for a work that is something seen rather than read: a painting, photograph, sculpture, building, film, poster, print, installation. False for texts (books, papers, essays) and for anything that is not a work.",
+  },
   doi: str("For a work: its DOI, e.g. \"10.1515/9780804779517\", only if you know it exactly. DOIs are checked against Crossref; an empty string is always better than a guess."),
   start: str("For the timeline, a plain year number (negative for BCE, e.g. \"-350\"): a person's birth year, a work's first publication, the year a concept or theory was put forward, the year a movement, institution or event began. Empty string when not known; never guess."),
   end: str("A plain year number: a person's death year, or the year a movement, institution or event ended. Empty string for works, concepts and theories, for living people, and when not known."),
@@ -28,7 +32,7 @@ const NODE_PROPS = {
   },
 } as const;
 
-const NODE_KEYS = ["title", "summary", "kind", "year", "creators", "doi", "start", "end", "links"];
+const NODE_KEYS = ["title", "summary", "kind", "year", "creators", "visual", "doi", "start", "end", "links"];
 
 export const GRAPH_SCHEMA = {
   type: "object",
@@ -88,7 +92,7 @@ const { title: _title, ...FILL_NODE_PROPS } = NODE_PROPS;
 export const FILL_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "kind", "year", "creators", "doi", "start", "end", "links", "edgeLabels"],
+  required: ["summary", "kind", "year", "creators", "visual", "doi", "start", "end", "links", "edgeLabels"],
   properties: {
     ...FILL_NODE_PROPS,
     edgeLabels: {
@@ -154,6 +158,8 @@ export interface NodeDraft {
   kind: NodeKind;
   year: string;
   creators: string;
+  /** A work that is something seen (a painting, a film…): it gets a picture. */
+  visual: boolean;
   /** Unverified until the reference lookup confirms it. */
   doi: string;
   /** Years for the timeline (negative for BCE). */
@@ -199,6 +205,7 @@ function node(v: unknown): NodeDraft {
     kind,
     year: clean(o.year, 32),
     creators: clean(o.creators, 120),
+    visual: o.visual === true && kind === "work",
     doi: typeof o.doi === "string" ? (extractDoi(o.doi) ?? "") : "",
     start: parseYear(o.start),
     end: parseYear(o.end),
@@ -207,8 +214,10 @@ function node(v: unknown): NodeDraft {
 }
 
 /** Keep at most `maxNodes` nodes no more than `maxDepth` levels from the
- *  first, all reachable from it, in breadth-first order. */
-export function sanitizeGraph(v: unknown, maxNodes: number, maxDepth: number): GraphDraft {
+ *  first and at most `maxPerLevel` at any level, all reachable from it, in
+ *  breadth-first order. A node cut for its level takes the nodes only it
+ *  leads to with it. */
+export function sanitizeGraph(v: unknown, maxNodes: number, maxDepth: number, maxPerLevel = Infinity): GraphDraft {
   const o = obj(v);
   const raw = arr(o.nodes).map((n, i) => {
     const key = clean(obj(n).key, 40) || `n${i + 1}`;
@@ -226,12 +235,16 @@ export function sanitizeGraph(v: unknown, maxNodes: number, maxDepth: number): G
   const rootKey = nodes[0].key;
   const depth = new Map<string, number>([[rootKey, 0]]);
   const order = [rootKey];
+  const perLevel = new Map<number, number>();
   for (let i = 0; i < order.length && order.length < maxNodes; i++) {
     const k = order[i];
     const d = depth.get(k)!;
     if (d >= maxDepth) continue;
     for (const e of edges) {
       if (e.from !== k || depth.has(e.to)) continue;
+      const count = perLevel.get(d + 1) ?? 0;
+      if (count >= maxPerLevel) break;
+      perLevel.set(d + 1, count + 1);
       depth.set(e.to, d + 1);
       order.push(e.to);
       if (order.length >= maxNodes) break;

@@ -18,6 +18,8 @@ export interface AISettings {
   maxNodes: number;
   /** How many levels deep the initial graph may go. */
   maxDepth: number;
+  /** Most nodes at any one level of the initial graph: depth over breadth. */
+  maxPerLevel: number;
   /** New connections generated when a link is clicked. */
   expandCount: number;
   /** Look up DOIs and open-access PDFs for works (Crossref, OpenAlex). */
@@ -43,13 +45,8 @@ export interface AppSettings {
   outlineWidth: number;
   /** Node kinds hidden in the outline. */
   outlineHiddenKinds: string[];
-  /** What scrolling (a mouse wheel or a two-finger trackpad swipe) does to
-   *  the canvas. Pinching always zooms. */
-  wheel: WheelMode;
   ai: AISettings;
 }
-
-export type WheelMode = "zoom" | "pan";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   appearance: "auto",
@@ -64,7 +61,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showOutline: false,
   outlineWidth: 280,
   outlineHiddenKinds: [],
-  wheel: "zoom",
   ai: {
     provider: "anthropic",
     anthropicKey: "",
@@ -73,7 +69,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     openaiModel: "gpt-6.2-astra",
     effort: "medium",
     maxNodes: 25,
-    maxDepth: 5,
+    maxDepth: 8,
+    maxPerLevel: 5,
     expandCount: 3,
     findSources: true,
     findPortraits: true,

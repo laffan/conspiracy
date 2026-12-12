@@ -10,7 +10,11 @@
 //   Everything hanging from it is placed by the layout.
 //
 // Within a map (a child-first tidy tree laid on its side):
-// - Columns are generations, each as wide as its widest node.
+// - Columns are generations, each as wide as its widest node. The gap
+//   after a column grows with how far its connections have to travel up
+//   or down (a node with many children fans out widely), so the curves
+//   keep running forwards instead of doubling back. The gap is worked out
+//   from the nodes at rest, so opening one never moves the columns.
 // - Children are ordered by the link row their connection leaves from,
 //   then by the order of the connections, so the map's own connections
 //   never cross.
@@ -146,6 +150,8 @@ export function arrange(nodes: LayoutNode[], edges: LayoutEdge[], opts: LayoutOp
   // ---------- within a map: subtrees, bottom up ----------
 
   const rel = new Map<string, Map<string, number>>();
+  /** As `rel`, with every node at rest (no room made for open ones). */
+  const relRest = new Map<string, Map<string, number>>();
   const restOutline = new Map<string, Contour>();
   const shownOutline = new Map<string, Contour>();
   const merge = (into: Contour, c: Contour, dy: number) => {
@@ -169,6 +175,7 @@ export function arrange(nodes: LayoutNode[], edges: LayoutEdge[], opts: LayoutOp
     const n = byId.get(id)!;
     const l = layer.get(id)!;
     const positions = new Map<string, number>([[id, 0]]);
+    const restPositions = new Map<string, number>([[id, 0]]);
     const rest: Contour = new Map([[l, { top: 0, bottom: n.h }]]);
     const shown: Contour = new Map([[l, { top: 0, bottom: Math.max(n.h, n.hx ?? n.h) }]]);
     const children = kids.get(id) ?? [];
@@ -198,30 +205,39 @@ export function arrange(nodes: LayoutNode[], edges: LayoutEdge[], opts: LayoutOp
       });
       children.forEach((e, i) => {
         for (const [k, v] of rel.get(e.to)!) positions.set(k, v + placed[i] + shift);
+        for (const [k, v] of relRest.get(e.to)!) restPositions.set(k, v + atRest[i] + shift);
         merge(rest, restOutline.get(e.to)!, atRest[i] + shift);
         merge(shown, shownOutline.get(e.to)!, placed[i] + shift);
       });
     }
     rel.set(id, positions);
+    relRest.set(id, restPositions);
     restOutline.set(id, rest);
     shownOutline.set(id, shown);
   };
 
-  // Columns per map, each as wide as its widest node.
+  // Columns per map, each as wide as its widest node, and further apart
+  // where the connections between them travel far up or down.
   const members = new Map<string, string[]>(roots.map((r) => [r, []]));
   for (const n of nodes) members.get(result.rootOf.get(n.id)!)!.push(n.id);
   for (const r of roots) {
     visit(r);
     const width: number[] = [];
+    const spread: number[] = [];
+    const atRest = relRest.get(r)!;
     for (const id of members.get(r)!) {
       const l = layer.get(id)!;
       width[l] = Math.max(width[l] ?? 0, byId.get(id)!.w);
+      for (const e of kids.get(id) ?? []) {
+        const rise = Math.abs(atRest.get(e.to)! + byId.get(e.to)!.h / 2 - (atRest.get(id)! + port(e)));
+        spread[l] = Math.max(spread[l] ?? 0, rise);
+      }
     }
     const colX: number[] = [];
     let x = 0;
     for (let l = 0; l < width.length; l++) {
       colX[l] = x;
-      x += (width[l] ?? 0) + gapX;
+      x += (width[l] ?? 0) + gapX + extraGap(spread[l] ?? 0, gapX);
     }
     const a = byId.get(r)!;
     for (const [id, dy] of rel.get(r)!) result.pos.set(id, { x: a.x + colX[layer.get(id)!], y: a.y + dy });
@@ -285,6 +301,15 @@ export function arrange(nodes: LayoutNode[], edges: LayoutEdge[], opts: LayoutOp
     }
   }
   return result;
+}
+
+/** Room added after a column whose connections rise or fall by `rise`:
+ *  none while the rise is within the usual gap, then half of what is
+ *  beyond it, up to 1.2 gaps more, in steps of 20 so that small changes
+ *  in height leave the columns where they are. */
+export function extraGap(rise: number, gapX: number): number {
+  const extra = Math.min(gapX * 1.2, Math.max(0, (rise - gapX) * 0.5));
+  return Math.round(extra / 20) * 20;
 }
 
 function union(list: Bounds[]): Bounds {

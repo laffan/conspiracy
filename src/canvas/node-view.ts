@@ -311,17 +311,23 @@ function updateChat(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
  *  Wikipedia article; ⌥-click opens the image's page (author, licence). */
 function updatePortrait(box: HTMLDivElement, s: LineageNode): void {
   const p = s.image ? undefined : s.portrait;
-  const key = p ? p.src : "";
+  // A person's photo sits beside the title; a work's picture runs the
+  // width of the node, whole.
+  const work = !!p && s.kind !== "person";
+  const key = p ? `${p.src}|${work}` : "";
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren();
-  box.closest(".cn-node")?.classList.toggle("has-portrait", !!p);
+  const node = box.closest(".cn-node");
+  node?.classList.toggle("has-portrait", !!p);
+  node?.classList.toggle("has-work-picture", work);
   if (!p) return;
+  const what = work ? "Picture" : "Photo";
   const open = document.createElement("button");
   open.type = "button";
   open.className = "cn-portrait-open";
   open.dataset.action = "open-portrait";
-  open.title = `Photo from Wikipedia: ${decodeURIComponent(p.page.split("/wiki/")[1] ?? "").replace(/_/g, " ")}\nClick for the article${p.credit ? " · ⌥-click for the photo's author and licence" : ""}`;
+  open.title = `${what} from Wikipedia: ${decodeURIComponent(p.page.split("/wiki/")[1] ?? "").replace(/_/g, " ")}\nClick for the article${p.credit ? ` · ⌥-click for the ${what.toLowerCase()}'s author and licence` : ""}`;
   open.setAttribute("aria-label", "Open the Wikipedia article");
   const img = document.createElement("img");
   img.alt = "";
@@ -330,13 +336,13 @@ function updatePortrait(box: HTMLDivElement, s: LineageNode): void {
   img.loading = "lazy";
   img.src = p.src;
   // A photo that no longer loads takes no space.
-  img.addEventListener("error", () => box.closest(".cn-node")?.classList.remove("has-portrait"));
+  img.addEventListener("error", () => box.closest(".cn-node")?.classList.remove("has-portrait", "has-work-picture"));
   open.append(img);
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "cn-portrait-remove";
   remove.dataset.action = "remove-portrait";
-  remove.title = "Remove photo";
+  remove.title = `Remove ${what.toLowerCase()}`;
   remove.innerHTML = I.close;
   box.append(open, remove);
 }

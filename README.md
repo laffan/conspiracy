@@ -96,16 +96,27 @@ outline, flowchart navigation) is ported from the Notebook in
     Where the web view has no Web Share API, the address is copied instead.
   - The web version opens links in a new tab: most sites refuse to be shown
     inside another page.
-- **Photos of people.** Person nodes get a photo beside the title and
-  summary: the lead image of the person's English Wikipedia article.
+- **Photos of people, pictures of works.** Person nodes get a photo beside
+  the title and summary: the lead image of the person's English Wikipedia
+  article.
   - Only freely licensed images are used, the ones Wikipedia's
     `pageimages` returns by default.
   - A photo is used only when Wikidata says the article is about a human and
     their birth and death years fit the node's date. A namesake, a crater or
     a book is skipped, and a node gets no photo rather than a doubtful one.
-  - Clicking the photo opens the article; ⌥-click opens the image's page
-    with its author and licence. × (hover, node selected) removes it, and it
-    is not looked up again. Changing a node's kind to Person looks one up.
+  - Works that are seen rather than read (a painting, photograph,
+    sculpture, building, film, poster) get a picture too, shown whole across
+    the top of the node. The AI marks these works as visual when it writes
+    them. The picture is the lead image of the work's own article, searched
+    by title and makers. It is used only when the article's title names the
+    work and nothing else, and Wikidata says the item is a visual thing (a
+    painting, photograph, film, building… or anything with a creator,
+    director or architect). Books and papers never get one: their pictures
+    would only be covers.
+  - Clicking the photo or picture opens the article; ⌥-click opens the
+    image's page with its author and licence. × (hover, node selected)
+    removes it, and it is not looked up again. Changing a node's kind to
+    Person looks one up.
 - **Words → links.** Select words in a node's summary or chat and a
   **+ Link** button appears over them. It adds the words to the bottom of
   that node's link list, ready to follow like any other link (undo removes
@@ -126,10 +137,13 @@ outline, flowchart navigation) is ported from the Notebook in
   selection toolbar (or ⇧L) lays out its ancestors and descendants in a
   single horizontal line, over the faded canvas. Ancestors are on the left
   and descendants on the right, one column per generation.
-  - Drag, scroll or swipe sideways to move along it.
-  - Click a node to follow its lineage instead.
-  - Double-click a node to close the view and go to it on the canvas.
-  - Esc or × closes it.
+  - Drag, scroll or swipe to move along it.
+  - Click a node to select it, as on the canvas: its follow-up chat opens
+    and you can ask it questions there. The node stays selected on the
+    canvas. Clicking between the nodes clears the selection.
+  - Double-click a node to follow its lineage instead.
+  - **Show on canvas** closes the view and goes to the selected node.
+  - Esc or × closes it (Esc in the chat box only leaves the box).
 
   Nothing on the canvas moves.
 - **Tooltips.** Every button shows what it does on hover, with a mouse,
@@ -167,11 +181,14 @@ outline, flowchart navigation) is ported from the Notebook in
   - Hovering shows the node's summary. For a work it adds its author's age
     at publication; for a person, their works with the age at each.
   - Clicking an item shows its connections as lines (the rest fades) and
-    selects the node. Selecting a node elsewhere (in the outline) selects
+    selects the node. Each line leaves from a dot on the side of the strip
+    or point that faces the other end (the top or bottom, or an arc over
+    the top when both are on the same row), and its label sits in a small
+    tag on the line. Selecting a node elsewhere (in the outline) selects
     it on the timeline too. Double-clicking (or double-tapping) goes to it
     in the graph view.
-  - Drag or scroll to move along. Pinch, ⌘ / ⌥ + wheel, + / −, or the
-    bottom toolbar zoom; 0 or 1 (or the toolbar's fit button) fits the
+  - Drag or scroll to move along. Pinch, ⌘ + wheel (Ctrl + wheel on
+    Windows and Linux), + / −, or the bottom toolbar zoom; 0 or 1 (or the toolbar's fit button) fits the
     whole span. Esc clears the selection.
   - While a build is running on an empty project the timeline says so;
     nodes appear on it as soon as the AI answers.
@@ -213,16 +230,25 @@ outline, flowchart navigation) is ported from the Notebook in
   - The pen only writes. Holding it still never turns a stroke into a
     selection, and putting it down clears any selection so it writes at
     once. To select ink, use the lasso (L) or the Select tool.
-- **Zoom and scroll.** A mouse wheel or a two-finger trackpad swipe zooms
-  around the pointer. A sideways swipe moves sideways, and ⌘ or ⌥ while
-  scrolling pans instead. Settings → Appearance → Scrolling can swap this, so
-  that scrolling pans and ⌘ / ⌥ zooms. Pinching on a trackpad or the screen
-  always zooms, as do the toolbar's ± buttons and ⌘= / ⌘-.
+- **Zoom and scroll.** A two-finger trackpad swipe or a mouse wheel moves
+  the canvas, up and down and sideways (⇧ turns a mouse wheel sideways).
+  ⌘ + wheel zooms around the pointer (Ctrl + wheel on Windows and Linux).
+  Pinching on a trackpad, or with two fingers on an iPad, zooms too, as do
+  the toolbar's ± buttons and ⌘= / ⌘-.
+  - Zoom stops at 100%: nodes are never drawn larger than their own size.
+  - The dot paper keeps the same spacing on screen at every zoom. It moves
+    with the canvas when you pan and stays still when you zoom. Zooming out
+    past about 60%, a second set of dots fades in halfway between the first,
+    fully there by about 30%.
 - **Layout.** The app places every node that hangs from another. You place
   only the root of each map (a map is a root and everything reachable from
   it); the rest is laid out again whenever the graph changes: links added or
   removed, nodes grown or shrunk, branches reordered.
-  - Columns are generations.
+  - Columns are generations. The gap after a column grows with how far
+    its connections have to travel up or down (a node with many
+    descendants fans out wide), so the curves keep running forwards
+    instead of bending back. The gap is worked out from the nodes at rest,
+    so selecting a node never moves the columns.
   - Each subtree is arranged before its parent. A child sits level with the
     link row its connection leaves from, so a lone child's connection is a
     straight line, and several children fan out evenly above and below
@@ -286,7 +312,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | V N T A | Select, Node, Note, Area tools |
 | P E L | Pen: draw, erase, lasso |
 | Space (hold) | Pan |
-| Wheel / swipe | Zoom (⌘ or ⌥: pan; ⇧: sideways), or the reverse in Settings |
+| Wheel / swipe | Pan (⇧: sideways); ⌘ + wheel or pinch: zoom |
 | ⌘Z / ⇧⌘Z | Undo / redo (two- and three-finger tap on iPad) |
 | ⌘A, ⌘D, ⌘G | Select all, duplicate, wrap in area |
 | ⌫ | Delete selection |
@@ -315,22 +341,23 @@ outline, flowchart navigation) is ported from the Notebook in
   - provider (Anthropic or OpenAI), API keys and model; a custom model ID can
     be typed in
   - effort
-  - graph limits: nodes and levels for the initial graph, connections per
-    expansion
+  - graph limits: nodes, levels and nodes per level for the initial graph,
+    connections per expansion
   - sources: turn the DOI/PDF lookup on or off, and an optional, free
     [OpenAlex API key](https://openalex.org). DOI lookups work without the
     key; with it, works Crossref has no record of are also searched by title
     in OpenAlex.
-  - photos: turn the Wikipedia photo lookup for people on or off.
+  - photos: turn the Wikipedia lookup of photos of people and pictures of
+    works on or off.
 
-The initial graph is limited to **25 nodes** and **5 levels** by default. The
-model chooses the shape within those limits: one wide level, a long chain, or
-anything in between.
-
-> Your request also gave "25 levels of one node each" as an example, which
-> conflicts with the 5-level limit. I kept 5 levels as the default and made
-> both limits adjustable: up to 25 levels and up to 60 nodes. Set the levels
-> to 25 if you want long single-file chains to be possible.
+The initial graph is limited by default to **25 nodes**, **8 levels** and
+**5 nodes per level** (a node's level is the number of connections between it
+and the subject). The model is asked to favour depth over breadth: to follow
+two or three important threads several steps out rather than list many
+parallel nodes one step out. Whatever comes back is held to the limits: past
+the fifth node at a level, the rest of that level (and whatever only they lead
+to) is dropped. All three limits are adjustable: up to 60 nodes, 25 levels and
+20 per level.
 
 ### Where keys and projects are stored
 
@@ -440,7 +467,14 @@ npm run build:ios
 - **`tauri-plugin-browser-view`** shows the in-app browser on iPad. It is a
   WKWebView over the browser modal and presents the share sheet. On macOS the
   browser is a child webview of the main window, which needs Tauri's
-  `unstable` feature (`src-tauri/src/browser.rs`). Both are adapted from the
+  `unstable` feature (`src-tauri/src/browser.rs`).
+  - The page reports the rectangle of the modal's body in CSS pixels. On
+    macOS WebKit can lay the page out below the title bar while a child
+    webview is placed from the top of the window's content view, so the page
+    also reports its height. The view is moved down by the difference between
+    the main webview's height and the page's, which is nothing when the page
+    fills the webview. On iPad the plugin allows for the inset the app's web
+    view keeps at its top, read from its scroll view's content offset. Both are adapted from the
   capture browser in
   [zotero-helper](https://github.com/laffan/zotero-helper).
 
@@ -473,7 +507,7 @@ src/canvas/              board, nodes, edges, pointer/keyboard/clipboard,
                          dates; ink/ is Hush's ink engine
 src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, actions
 src/refs/                DOI / PDF lookup (Crossref, OpenAlex), the Source button, and
-                         photos of people (Wikipedia, Wikidata)
+                         photos of people and pictures of works (Wikipedia, Wikidata)
 src/ui/                  sidebar, settings modal, subgraph dialog, toolbar,
                          subject bar, Graph | Timeline switch, popovers,
                          in-app browser, tooltips

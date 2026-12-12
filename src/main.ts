@@ -279,7 +279,6 @@ async function boot(): Promise<void> {
     theme = settings.theme();
     applyAppearance(s, theme);
     board.setTheme(theme);
-    board.wheelMode = s.wheel === "pan" ? "pan" : "zoom";
     minimap.setVisible(s.showMinimap);
     outline.setVisible(s.showOutline);
     outlineBtn.classList.toggle("is-active", s.showOutline);

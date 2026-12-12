@@ -26,7 +26,7 @@
 //   click          show its connections on the timeline (and select it)
 //   double-click   go to the node in the graph view (in its own graph, if
 //                  it is only in another one)
-//   drag / scroll  move along; pinch, ⌘ / ⌥ + wheel, + / − zoom; 0 or 1 fits
+//   drag / scroll  move along; pinch, ⌘ + wheel, + / − zoom; 0 or 1 fits
 //   esc            clear the selection
 
 import type { Board } from "./board";
@@ -401,12 +401,15 @@ export class TimelineView {
   private wire(): void {
     const sc = this.scroller;
     sc.addEventListener("wheel", (e) => {
-      // Pinch on a trackpad arrives as a wheel with ctrlKey; ⌘ / ⌥ + wheel
-      // zooms too. Otherwise the panel scrolls as usual.
-      if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+      // As on the canvas: a swipe or the wheel scrolls (the panel's own
+      // scrolling); a pinch (a wheel with ctrlKey), ⌘ + wheel or Ctrl +
+      // wheel zooms.
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey) return;
       e.preventDefault();
       const r = sc.getBoundingClientRect();
-      this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? sc.clientHeight : 1;
+      const dy = Math.max(-120, Math.min(120, e.deltaY * unit));
+      this.zoomBy(Math.exp(-dy * (e.ctrlKey && Math.abs(dy) < 50 ? 0.01 : 0.0025)), e.clientX - r.left);
     }, { passive: false });
     // Safari (and the macOS app) report trackpad pinches as gestures.
     let gestureScale = 1;
@@ -1203,37 +1206,80 @@ export class TimelineView {
     // Labels already placed: the same words close by are drawn once, and
     // different words are moved up out of each other's way.
     const placed: { x: number; y: number; text: string }[] = [];
+    const lines = document.createElementNS(SVG_NS, "g");
+    const dots = document.createElementNS(SVG_NS, "g");
+    dots.classList.add("cn-tl-ends");
+    const pills = document.createElementNS(SVG_NS, "g");
+    svg.append(lines, dots, pills);
+    const dotAt = new Set<string>();
+    const dot = (pt: { x: number; y: number }) => {
+      const key = `${Math.round(pt.x)},${Math.round(pt.y)}`;
+      if (dotAt.has(key)) return;
+      dotAt.add(key);
+      const c = document.createElementNS(SVG_NS, "circle");
+      c.setAttribute("cx", String(pt.x));
+      c.setAttribute("cy", String(pt.y));
+      c.setAttribute("r", "3.5");
+      dots.append(c);
+    };
     for (const [id, { label, same }] of related) {
       const b = this.byId.get(id)!;
-      const p = this.anchor(a, b), q = this.anchor(b, a);
+      // Each end leaves from a dot on the side facing the other: the top
+      // or bottom edge, or, on the same row, both tops with an arc between.
+      const sameRow = Math.abs(a.y - b.y) < 1;
+      const aUp = sameRow || b.y < a.y;
+      const bUp = sameRow || a.y < b.y;
+      const p = this.anchor(a, b, aUp), q = this.anchor(b, a, bUp);
       const path = document.createElementNS(SVG_NS, "path");
-      const my = (p.y + q.y) / 2;
-      path.setAttribute("d", `M${p.x},${p.y} C${p.x},${my} ${q.x},${my} ${q.x},${q.y}`);
+      let mid: { x: number; y: number };
+      if (sameRow) {
+        const lift = Math.min(46, 12 + Math.abs(q.x - p.x) / 4);
+        const top = Math.min(p.y, q.y) - lift;
+        path.setAttribute("d", `M${p.x},${p.y} C${p.x},${top} ${q.x},${top} ${q.x},${q.y}`);
+        mid = { x: (p.x + q.x) / 2, y: p.y - lift * 0.75 };
+      } else {
+        const my = (p.y + q.y) / 2;
+        path.setAttribute("d", `M${p.x},${p.y} C${p.x},${my} ${q.x},${my} ${q.x},${q.y}`);
+        mid = { x: (p.x + q.x) / 2, y: my };
+      }
       if (same) path.classList.add("is-same");
-      svg.append(path);
+      lines.append(path);
+      dot(p);
+      dot(q);
       if (label) {
-        const x = (p.x + q.x) / 2 + 4;
-        let y = my - 3;
-        const near = (o: { x: number; y: number }) => Math.abs(o.x - x) < 90 && Math.abs(o.y - y) < 13;
+        const x = mid.x;
+        let y = mid.y;
+        const near = (o: { x: number; y: number }) => Math.abs(o.x - x) < 90 && Math.abs(o.y - y) < 16;
         if (placed.some((o) => o.text === label && Math.abs(o.x - x) < 120 && Math.abs(o.y - y) < 32)) continue;
-        for (let i = 0; i < 4 && placed.some(near); i++) y -= 13;
+        for (let i = 0; i < 4 && placed.some(near); i++) y -= 16;
         placed.push({ x, y, text: label });
+        // A small pill, readable over the strips it may cross.
+        const w = Math.ceil(label.length * 5.7) + 12;
+        const r = document.createElementNS(SVG_NS, "rect");
+        r.setAttribute("x", String(x - w / 2));
+        r.setAttribute("y", String(y - 8));
+        r.setAttribute("width", String(w));
+        r.setAttribute("height", "16");
+        r.setAttribute("rx", "8");
         const t = document.createElementNS(SVG_NS, "text");
         t.setAttribute("x", String(x));
-        t.setAttribute("y", String(y));
+        t.setAttribute("y", String(y + 3.5));
+        t.setAttribute("text-anchor", "middle");
         t.textContent = label;
-        svg.append(t);
+        pills.append(r, t);
       }
     }
   }
 
-  /** Where a connection meets `it`: the point, or the place along a strip
-   *  nearest the year of the other end. */
-  private anchor(it: Item, other: Item): { x: number; y: number } {
-    const y = it.y + ROW_H / 2;
-    if (!it.bar) return { x: it.x0, y };
+  /** Where a connection meets `it`: on its top edge (`up`) or bottom edge,
+   *  at the point's mark, or at the place along a strip nearest the year
+   *  of the other end. */
+  private anchor(it: Item, other: Item, up: boolean): { x: number; y: number } {
+    if (!it.bar) return { x: it.x0, y: it.y + ROW_H / 2 + (up ? -8 : 8) };
+    const y = up ? it.y : it.y + ROW_H;
+    const inset = Math.min(ROW_H / 2, (it.x1 - it.x0) / 2);
     const target = this.x(Math.min(Math.max(other.from, it.from), it.to));
-    return { x: Math.min(Math.max(target, it.x0 + 4), it.x1 - 4), y };
+    return { x: Math.min(Math.max(target, it.x0 + inset), it.x1 - inset), y };
   }
 
   private hover(e: PointerEvent): void {

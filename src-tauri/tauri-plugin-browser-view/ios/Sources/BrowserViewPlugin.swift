@@ -47,9 +47,19 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     let url: String
   }
 
+  /// The page's rectangle in the parent view's points. The page's (0, 0)
+  /// is not always the host's top-left: its scroll view shows the page
+  /// below any inset it keeps (the status bar's or a window's controls'),
+  /// which shows as a negative content offset. A scroll view's bounds
+  /// origin is its content offset, so subtracting it puts the page's (0, 0)
+  /// where it is on screen.
   private func frameFor(x: Double, y: Double, w: Double, h: Double) -> CGRect {
-    let origin = hostWebView?.frame.origin ?? .zero
-    return CGRect(x: origin.x + x, y: origin.y + y, width: max(w, 50), height: max(h, 50))
+    guard let host = hostWebView else {
+      return CGRect(x: x, y: y, width: max(w, 50), height: max(h, 50))
+    }
+    let origin = host.frame.origin
+    let offset = host.scrollView.contentOffset
+    return CGRect(x: origin.x - offset.x + x, y: origin.y - offset.y + y, width: max(w, 50), height: max(h, 50))
   }
 
   @objc public func open(_ invoke: Invoke) throws {

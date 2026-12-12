@@ -132,9 +132,12 @@ class BrowserModal {
 
   // ---------- native view ----------
 
-  private rect(): { x: number; y: number; w: number; h: number } {
+  /** The body's rectangle, and the page's height: the desktop shell uses
+   *  it to place the view where the page is, below the title bar
+   *  (src-tauri/src/browser.rs). */
+  private rect(): { x: number; y: number; w: number; h: number; vh: number } {
     const r = this.body.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    return { x: r.left, y: r.top, w: r.width, h: r.height, vh: window.innerHeight };
   }
 
   private async open(): Promise<void> {

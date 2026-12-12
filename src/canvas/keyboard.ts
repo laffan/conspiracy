@@ -25,7 +25,8 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
     const k = e.key;
     // The timeline has the keys it uses (timeline.ts); the canvas waits,
     // except for undo and redo.
-    if (board.timeline.isOpen && !(mod && /^[zZyY]$/.test(k))) return;
+    // So does the lineage view, whose selected card is the canvas's selection.
+    if ((board.timeline.isOpen || board.lineage.isOpen) && !(mod && /^[zZyY]$/.test(k))) return;
 
     if (k === " " && !mod) {
       e.preventDefault();
@@ -114,7 +115,7 @@ export function installKeyboard(board: Board, app: (e: KeyboardEvent) => boolean
         return;
       case "@": case "2": {
         const b = unionBounds(st.selectedShapes().map(getShapeBounds));
-        if (b) board.fitBounds(b, { maxZoom: 1.5 });
+        if (b) board.fitBounds(b, { maxZoom: 1 });
         return;
       }
       case "T":

@@ -108,6 +108,12 @@ export class ProjectController {
     return this.list.filter((m) => m.parentId === id).sort((a, b) => a.createdAt - b.createdAt);
   }
 
+  /** A project as saved (the open one as it stands), without opening it. */
+  async peek(id: string): Promise<ProjectFile | null> {
+    if (this.current?.id === id) return this.snapshot();
+    return projectStore.load(id);
+  }
+
   meta(id: string | undefined): ProjectMeta | undefined {
     return id ? this.list.find((m) => m.id === id) : undefined;
   }

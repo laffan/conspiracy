@@ -30,6 +30,7 @@ import { clearToasts, toast } from "./ui/toast";
 import { chooseFrom } from "./ui/popover";
 import { askSubgraph } from "./ui/subgraph-modal";
 import { staticCard } from "./canvas/node-layer";
+import type { TimelineGraph } from "./canvas/timeline";
 import { subgraphContext } from "./ai/prompts";
 import { h } from "./ui/dom";
 import { I } from "./ui/icons";
@@ -126,6 +127,47 @@ async function boot(): Promise<void> {
     state.setSelection([parent.nodeId]);
     requestAnimationFrame(() => board.focusShape(parent.nodeId));
   }
+
+  // The timeline can show the graphs related to the open one: the graph
+  // it descends from and every subgraph under that, in tree order.
+  board.timeline.source = {
+    currentId: () => projects.current?.id ?? null,
+    family: () => {
+      const cur = projects.current;
+      if (!cur) return [];
+      let top = cur.id;
+      const climbed = new Set([top]);
+      for (;;) {
+        const up = projects.meta(top)?.parentId;
+        if (!up || climbed.has(up) || !projects.meta(up)) break;
+        climbed.add(up);
+        top = up;
+      }
+      const out: TimelineGraph[] = [];
+      const walk = (id: string, depth: number) => {
+        const m = projects.meta(id);
+        if (!m || out.some((g) => g.id === id)) return;
+        out.push({ id, title: id === cur.id ? cur.title : m.title, depth, parentId: m.parentId, parentNodeId: m.parentNodeId });
+        for (const c of projects.children(id)) walk(c.id, depth + 1);
+      };
+      walk(top, 0);
+      if (!out.some((g) => g.id === cur.id)) {
+        out.unshift({ id: cur.id, title: cur.title, depth: 0, parentId: cur.parent?.projectId, parentNodeId: cur.parent?.nodeId });
+      }
+      return out;
+    },
+    load: async (id) => {
+      const f = await projects.peek(id);
+      return f ? { shapes: f.shapes, edges: f.edges } : null;
+    },
+    open: (id, nodeId) => {
+      void (async () => {
+        if (!(await projects.open(id)) || !state.getNode(nodeId)) return;
+        state.setSelection([nodeId]);
+        requestAnimationFrame(() => board.focusShape(nodeId));
+      })();
+    },
+  };
 
   // ---------- chrome ----------
 
@@ -233,6 +275,7 @@ async function boot(): Promise<void> {
       }
     }
     state.setSubgraphs(subs);
+    board.timeline.graphsChanged();
     document.title = cur ? `${cur.title} — Conspiracy` : "Conspiracy";
     promptBar.setPrompt(cur?.prompt ?? "");
     if (cur && cur.id !== openedId) {

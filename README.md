@@ -157,6 +157,21 @@ outline, flowchart navigation) is ported from the Notebook in
     a year. **Find dates** asks the AI for the years of those, and of nodes
     dated only roughly. It leaves a year empty rather than guess, and a
     node with no year label gets one from the answer.
+  - **Graphs** in the timeline's header (shown when the project has
+    subgraphs, or is one) adds related graphs to the same timeline. You
+    can tick the graph this one was made from and any subgraph under it,
+    at any depth. Each graph has a letter (A, B…). The open graph is always
+    shown. Each project remembers its own choice.
+  - **By kind** (the default) merges the layers into one set of kind
+    bands. A node that is in more than one graph is drawn once: a
+    subgraph's root matches the node it was made from, and other nodes
+    match by title. Letters after a name show which graphs it is in, and
+    connections from every graph shown are drawn.
+  - **By graph** gives each graph a block of bands of its own, the open
+    graph first. Clicking a node also draws a dotted line to the same
+    node in the other graphs.
+  - Double-clicking a node that is only in another graph opens that graph
+    at the node. The undated list and Find dates cover the open graph only.
 - **Paste.**
   - Text pastes into whichever field you are editing. Pasting a multi-line
     list into a link becomes several links.

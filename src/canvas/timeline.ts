@@ -11,13 +11,22 @@
 // label. Nodes with neither are listed under the timeline; "Find dates"
 // asks the AI for the years of those, and of those dated only roughly.
 //
+// Layers: the graphs related to the open one (the graph it was made from,
+// and the subgraphs made from its nodes, at any depth) can be shown on
+// the same timeline. Arranged by kind, a node that is in more than one of
+// them is drawn once, with a letter for each graph it is in; arranged by
+// graph, each graph has rows of its own, and selecting a node also points
+// to the same node in the other graphs. Only the open graph's nodes can be
+// dated from here; the others are read from their saved projects.
+//
 //   click          show its connections on the timeline (and select it)
-//   double-click   close the view and go to the node on the canvas
+//   double-click   close the view and go to the node on the canvas (in
+//                  its own graph, if it is only in another one)
 //   drag / scroll  move along; pinch, ⌘ / ⌥ + wheel, + / − zoom; 0 fits
 //   esc / ×        close
 
 import type { Board } from "./board";
-import type { LineageNode, NodeKind } from "./types";
+import type { Edge, LineageNode, NodeKind, Shape } from "./types";
 import { KIND_COLORS, KIND_LABELS } from "./kinds";
 import { formatSpan, formatYear, nodeSpan, THIS_YEAR, type Span } from "./dates";
 import { I } from "../ui/icons";
@@ -35,6 +44,8 @@ const ROW_H = 22;
 const ROW_GAP = 8;
 const HEAD_H = 28;
 const SECTION_GAP = 16;
+const LAYER_H = 34;
+const LAYER_GAP = 14;
 const AXIS_H = 30;
 const PAD_X = 48;
 /** Years drawn, fading, for a life whose end is not known. */
@@ -43,10 +54,61 @@ const UNKNOWN_LIFE = 40;
 const LIVING = 100;
 const MIN_PPY = 0.004;
 const MAX_PPY = 120;
+const BADGE_W = 16;
 const SVG_NS = "http://www.w3.org/2000/svg";
+const PREFS_KEY = "conspiracy.timelineLayers";
+
+/** A graph that can be shown on the timeline beside the open one. */
+export interface TimelineGraph {
+  id: string;
+  title: string;
+  /** Depth in the family tree (0 for the graph everything came from). */
+  depth: number;
+  parentId?: string;
+  parentNodeId?: string;
+}
+
+/** Set by the app: the open graph's family, and a way to read and open it. */
+export interface TimelineSource {
+  currentId(): string | null;
+  /** The graph the open one descends from and every subgraph under it,
+   *  in tree order (the open one included). */
+  family(): TimelineGraph[];
+  load(id: string): Promise<{ shapes: Shape[]; edges: Edge[] } | null>;
+  /** Open another graph and go to one of its nodes. */
+  open(graphId: string, nodeId: string): void;
+}
+
+interface Layer {
+  id: string;
+  letter: string;
+  title: string;
+  isBase: boolean;
+}
+
+/** A node in one graph. */
+interface Source {
+  layer: string;
+  node: LineageNode;
+  span: Span | null;
+}
+
+/** The same thing (person, work…) in each graph it is in. */
+interface Group {
+  sources: Source[];
+}
 
 interface Item {
+  /** The node's id when it is in the open graph; graph:node otherwise. */
+  key: string;
+  /** The node drawn: the open graph's, or the one that gave the date. */
+  home: Source;
   node: LineageNode;
+  /** Its node in the open graph, if it is there. */
+  baseId: string | null;
+  /** Graphs it is in, in layer order. */
+  layers: string[];
+  group: Group;
   span: Span;
   kind: NodeKind;
   bar: boolean;
@@ -57,9 +119,10 @@ interface Item {
   fade: boolean;
   label: string;
   date: string;
+  /** Letters of the graphs it is in, drawn after the label. */
+  badges: string[];
   labelW: number;
   // Placed by layout():
-  section: number;
   row: number;
   x0: number;
   x1: number;
@@ -67,36 +130,93 @@ interface Item {
   inside: boolean;
 }
 
+interface Link {
+  from: string;
+  to: string;
+  label: string;
+}
+
+interface Band {
+  label: string;
+  top: number;
+  height: number;
+  layer?: Layer;
+}
+
+interface Prefs {
+  /** Per open graph: the other graphs shown with it. */
+  shown: Record<string, string[]>;
+  by: "kind" | "graph";
+}
+
+function loadPrefs(): Prefs {
+  try {
+    const v = JSON.parse(localStorage.getItem(PREFS_KEY) || "null") as Partial<Prefs> | null;
+    if (v && typeof v === "object") {
+      return { shown: v.shown && typeof v.shown === "object" ? v.shown : {}, by: v.by === "graph" ? "graph" : "kind" };
+    }
+  } catch { /* fall through */ }
+  return { shown: {}, by: "kind" };
+}
+
+function letterFor(i: number): string {
+  return i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
+}
+
+/** A title for comparing across graphs: case, accents and punctuation aside. */
+function titleKey(n: LineageNode): string {
+  return n.title.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function sectionOf(kind: NodeKind): number {
+  return SECTIONS.findIndex((s) => s.kinds.includes(kind));
+}
+
+/** How good a date is: exact before rough, given years before a label. */
+function spanScore(s: Source, base: string): number {
+  if (!s.span) return 0;
+  return 8 + (s.span.approx ? 0 : 4) + (s.span.fromLabel ? 0 : 2) + (s.layer === base ? 1 : 0);
+}
+
 /** People a work is by: connected to it, or named among its creators. */
-function creatorsOf(work: Item, people: Item[], board: Board): Item[] {
-  const st = board.state;
+function creatorsOf(work: Item, people: Item[], links: Link[]): Item[] {
   const linked = new Set<string>();
-  for (const e of st.edges) {
-    if (e.from === work.node.id) linked.add(e.to);
-    if (e.to === work.node.id) linked.add(e.from);
+  for (const e of links) {
+    if (e.from === work.key) linked.add(e.to);
+    if (e.to === work.key) linked.add(e.from);
   }
-  const names = (work.node.creators ?? "").toLowerCase();
+  const names = work.group.sources.map((s) => s.node.creators ?? "").join(" ").toLowerCase();
   return people.filter((p) => {
-    if (linked.has(p.node.id)) return true;
+    if (linked.has(p.key)) return true;
     const family = p.node.title.trim().split(/\s+/).pop()?.toLowerCase() ?? "";
     return family.length > 2 && names.includes(family);
   });
 }
 
 export class TimelineView {
+  /** Set by the app; without it the timeline shows the open graph only. */
+  source: TimelineSource | null = null;
+
   private el: HTMLDivElement | null = null;
   private scroller!: HTMLDivElement;
   private canvas!: HTMLDivElement;
   private count!: HTMLSpanElement;
+  private layersBtn!: HTMLButtonElement;
+  private menu: HTMLDivElement | null = null;
   private findBtn!: HTMLButtonElement;
   private undated!: HTMLDivElement;
   private tip!: HTMLDivElement;
   private items: Item[] = [];
   private byId = new Map<string, Item>();
+  private links: Link[] = [];
+  /** The graphs drawn, the open one first. */
+  private active: Layer[] = [];
   private minYear = 0;
   private maxYear = 0;
   private ppy = 1;
   private fitted = false;
+  private refitOnLoad = false;
   private selected: string | null = null;
   private finding = false;
   private queued = false;
@@ -105,12 +225,21 @@ export class TimelineView {
   private pan: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
   private pinch: { dist: number; ppy: number } | null = null;
   private measureCtx: CanvasRenderingContext2D | null = null;
+  private prefs = loadPrefs();
+  /** Other graphs, as last read. Read afresh each time the view opens. */
+  private cache = new Map<string, { nodes: LineageNode[]; edges: Edge[] }>();
+  private loading = new Set<string>();
+  private generation = 0;
+  private lastTap: { id: string; t: number } | null = null;
   private onKey = (e: KeyboardEvent) => {
-    if (!this.el || (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA)$/.test(e.target.tagName))) return;
+    if (!this.el) return;
+    const t = e.target;
+    if (t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type !== "checkbox")) return;
     const mod = e.metaKey || e.ctrlKey;
     let used = true;
     if (e.key === "Escape") {
-      if (this.selected) this.select(null);
+      if (this.menu) this.closeMenu();
+      else if (this.selected) this.select(null);
       else this.close();
     } else if (!mod && (e.key === "=" || e.key === "+")) this.zoomBy(1.4);
     else if (!mod && (e.key === "-" || e.key === "_")) this.zoomBy(1 / 1.4);
@@ -121,6 +250,10 @@ export class TimelineView {
       e.preventDefault();
       e.stopPropagation();
     }
+  };
+  private onOutside = (e: PointerEvent) => {
+    const t = e.target as Node | null;
+    if (this.menu && t && !this.menu.contains(t) && !this.layersBtn.contains(t)) this.closeMenu();
   };
 
   constructor(private board: Board) {}
@@ -138,11 +271,17 @@ export class TimelineView {
     this.board.lineage.close();
     this.build();
     this.fitted = false;
+    this.resetLayers();
     const sel = [...this.board.state.selectedIds];
     this.selected = sel.length === 1 && this.board.state.getNode(sel[0]) ? sel[0] : null;
     this.offState = this.board.state.onChange((keys) => {
       // Another project: start again from the whole of it.
-      if (keys.includes("loaded")) { this.fitted = false; this.selected = null; }
+      if (keys.includes("loaded")) {
+        this.fitted = false;
+        this.selected = null;
+        this.closeMenu();
+        this.resetLayers();
+      }
       if (keys.some((k) => k === "shapes" || k === "edges" || k === "loaded")) this.schedule();
     });
     window.addEventListener("keydown", this.onKey, true);
@@ -155,6 +294,7 @@ export class TimelineView {
 
   close(): void {
     if (!this.el) return;
+    this.closeMenu();
     this.el.remove();
     this.el = null;
     this.offState?.();
@@ -166,6 +306,13 @@ export class TimelineView {
     this.pan = null;
     this.pinch = null;
     this.board.root.dispatchEvent(new Event("cn-timeline"));
+  }
+
+  /** The list of projects changed (one added, renamed or removed). */
+  graphsChanged(): void {
+    if (!this.el) return;
+    if (this.menu) this.renderMenu();
+    this.schedule();
   }
 
   private schedule(): void {
@@ -197,6 +344,11 @@ export class TimelineView {
     this.count.className = "cn-tl-count";
     const spacer = document.createElement("span");
     spacer.className = "cn-tl-spacer";
+    this.layersBtn = document.createElement("button");
+    this.layersBtn.type = "button";
+    this.layersBtn.className = "cn-btn cn-tl-layers-btn";
+    this.layersBtn.setAttribute("aria-haspopup", "true");
+    this.layersBtn.addEventListener("click", () => { if (this.menu) this.closeMenu(); else this.openMenu(); });
     this.findBtn = document.createElement("button");
     this.findBtn.type = "button";
     this.findBtn.className = "cn-btn cn-tl-find";
@@ -212,7 +364,7 @@ export class TimelineView {
       return b;
     };
     head.append(
-      icon, title, this.count, spacer, this.findBtn,
+      icon, title, this.count, spacer, this.layersBtn, this.findBtn,
       btn(I.zoomOut, "Zoom out (−)", () => this.zoomBy(1 / 1.4)),
       btn(I.zoomIn, "Zoom in (+)", () => this.zoomBy(1.4)),
       btn(I.fit, "Fit the whole timeline (0)", () => this.fit()),
@@ -318,30 +470,294 @@ export class TimelineView {
     // second one on the same item soon after goes to it on the canvas (a
     // double-click, which touch screens don't send reliably).
     const id = this.itemAt(document.elementFromPoint(e.clientX, e.clientY));
+    const it = id ? this.byId.get(id) : undefined;
     const now = performance.now();
-    if (id && this.lastTap?.id === id && now - this.lastTap.t < 400) {
+    if (it && this.lastTap?.id === id && now - this.lastTap.t < 400) {
       this.lastTap = null;
-      this.close();
-      this.board.focusShape(id);
+      this.goTo(it);
       return;
     }
     this.lastTap = id ? { id, t: now } : null;
     this.select(id === this.selected ? null : id);
-    if (id) this.board.state.setSelection([id]);
+    if (it?.baseId) this.board.state.setSelection([it.baseId]);
   }
 
-  private lastTap: { id: string; t: number } | null = null;
+  /** Close the view and show the item's node on the canvas, opening its
+   *  own graph when it isn't in this one. */
+  private goTo(it: Item): void {
+    this.close();
+    if (it.baseId) this.board.focusShape(it.baseId);
+    else this.source?.open(it.home.layer, it.home.node.id);
+  }
+
+  // ---------- layers ----------
+
+  private baseId(): string {
+    return this.source?.currentId() ?? "";
+  }
+
+  private family(): TimelineGraph[] {
+    return this.source?.family() ?? [];
+  }
+
+  /** The other graphs chosen for the open one (that still exist). */
+  private shownIds(): string[] {
+    const base = this.baseId();
+    const fam = new Set(this.family().map((g) => g.id));
+    return (this.prefs.shown[base] ?? []).filter((id) => id !== base && fam.has(id));
+  }
+
+  private byGraph(): boolean {
+    return this.prefs.by === "graph" && this.active.length > 1;
+  }
+
+  /** Read the other graphs afresh (they may have changed since). */
+  private resetLayers(): void {
+    this.generation++;
+    this.cache.clear();
+    this.loading.clear();
+    this.refitOnLoad = this.shownIds().length > 0;
+    this.ensureLoaded();
+  }
+
+  private ensureLoaded(): void {
+    const src = this.source;
+    if (!src) return;
+    const gen = this.generation;
+    for (const id of this.shownIds()) {
+      if (this.cache.has(id) || this.loading.has(id)) continue;
+      this.loading.add(id);
+      src.load(id)
+        .then((f) => f, () => null)
+        .then((f) => {
+          if (gen !== this.generation) return;
+          this.loading.delete(id);
+          this.cache.set(id, {
+            nodes: (f?.shapes ?? []).filter((s): s is LineageNode => s.type === "node"),
+            edges: f?.edges ?? [],
+          });
+          if (this.loading.size === 0 && this.refitOnLoad) {
+            this.refitOnLoad = false;
+            this.fitted = false;
+          }
+          if (this.el) {
+            if (this.menu) this.renderMenu();
+            this.schedule();
+          }
+        });
+    }
+  }
+
+  private setShown(id: string, on: boolean): void {
+    const base = this.baseId();
+    const list = new Set(this.shownIds());
+    if (on) list.add(id); else list.delete(id);
+    if (list.size) this.prefs.shown[base] = [...list];
+    else delete this.prefs.shown[base];
+    this.savePrefs();
+    this.fitted = false;
+    this.refitOnLoad = on;
+    this.ensureLoaded();
+    this.render();
+    this.renderMenu();
+  }
+
+  private setArrange(by: Prefs["by"]): void {
+    if (this.prefs.by === by) return;
+    this.prefs.by = by;
+    this.savePrefs();
+    this.render();
+    this.renderMenu();
+  }
+
+  private savePrefs(): void {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs)); } catch { /* full or blocked */ }
+  }
+
+  private openMenu(): void {
+    if (!this.el || this.menu) return;
+    this.menu = document.createElement("div");
+    this.menu.className = "cn-tl-menu";
+    this.menu.setAttribute("role", "dialog");
+    this.menu.setAttribute("aria-label", "Graphs on the timeline");
+    this.el.append(this.menu);
+    this.renderMenu();
+    const r = this.layersBtn.getBoundingClientRect();
+    const host = this.el.getBoundingClientRect();
+    this.menu.style.top = `${Math.round(r.bottom - host.top + 6)}px`;
+    this.menu.style.right = `${Math.max(8, Math.round(host.right - r.right))}px`;
+    this.layersBtn.classList.add("is-active");
+    this.layersBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", this.onOutside, true);
+  }
+
+  private closeMenu(): void {
+    if (!this.menu) return;
+    this.menu.remove();
+    this.menu = null;
+    this.layersBtn.classList.remove("is-active");
+    this.layersBtn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", this.onOutside, true);
+  }
+
+  private renderMenu(): void {
+    const m = this.menu;
+    if (!m) return;
+    const base = this.baseId();
+    const shown = new Set(this.shownIds());
+    const fam = this.family();
+    const head = document.createElement("div");
+    head.className = "cn-tl-menu-label";
+    head.textContent = "Graphs on the timeline";
+    const rows = fam.map((g, i) => {
+      const row = document.createElement("label");
+      row.className = "cn-tl-layer-row";
+      row.style.setProperty("--depth", String(g.depth));
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = g.id === base || shown.has(g.id);
+      box.disabled = g.id === base;
+      box.addEventListener("change", () => this.setShown(g.id, box.checked));
+      const badge = document.createElement("span");
+      badge.className = `cn-tl-badge${g.id === base ? " is-base" : ""}`;
+      badge.textContent = letterFor(i);
+      const title = document.createElement("span");
+      title.className = "cn-tl-layer-title";
+      title.textContent = g.title || "Untitled";
+      title.title = g.title || "Untitled";
+      row.append(box, badge, title);
+      const note = g.id === base ? "this graph" : this.loading.has(g.id) ? "reading…" : "";
+      if (note) {
+        const n = document.createElement("span");
+        n.className = "cn-tl-layer-note";
+        n.textContent = note;
+        row.append(n);
+      }
+      return row;
+    });
+    const arrange = document.createElement("div");
+    arrange.className = "cn-tl-menu-label";
+    arrange.textContent = "Arrange";
+    const seg = document.createElement("div");
+    seg.className = "cn-tl-seg";
+    const several = shown.size > 0;
+    for (const [by, label, hint] of [
+      ["kind", "By kind", "One set of rows per kind; a node in several graphs is drawn once"],
+      ["graph", "By graph", "Each graph has rows of its own"],
+    ] as const) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.title = hint;
+      b.disabled = !several;
+      b.setAttribute("aria-pressed", String(this.prefs.by === by));
+      b.addEventListener("click", () => this.setArrange(by));
+      seg.append(b);
+    }
+    const hint = document.createElement("div");
+    hint.className = "cn-tl-menu-hint";
+    hint.textContent = several
+      ? (this.prefs.by === "kind"
+        ? "Letters after a name show which graphs it is in."
+        : "Selecting a node also points to it in the other graphs.")
+      : "Tick a graph to add its nodes to this timeline.";
+    m.replaceChildren(head, ...rows, arrange, seg, hint);
+  }
+
+  private renderLayersBtn(): void {
+    const fam = this.family();
+    this.layersBtn.hidden = fam.length < 2;
+    const n = this.shownIds().length;
+    this.layersBtn.innerHTML = `${I.layers}<span>Graphs</span>${n ? `<span class="cn-tl-layers-n">+${n}</span>` : ""}`;
+    this.layersBtn.title = n
+      ? `Showing ${n} related graph${n === 1 ? "" : "s"} with this one`
+      : "Show related graphs (subgraphs, or the graph this one came from) on the same timeline";
+  }
 
   // ---------- data ----------
 
-  private collect(): LineageNode[] {
+  /** The open graph and the other graphs shown, with their nodes. */
+  private layerData(): { layer: Layer; nodes: LineageNode[]; edges: Edge[]; graph?: TimelineGraph }[] {
     const st = this.board.state;
+    const base = this.baseId();
+    const fam = this.family();
+    const letters = new Map(fam.map((g, i) => [g.id, letterFor(i)]));
+    const out: { layer: Layer; nodes: LineageNode[]; edges: Edge[]; graph?: TimelineGraph }[] = [{
+      layer: { id: base, letter: letters.get(base) ?? "", title: fam.find((g) => g.id === base)?.title ?? "This graph", isBase: true },
+      nodes: st.nodes(),
+      edges: st.edges,
+      graph: fam.find((g) => g.id === base),
+    }];
+    const shown = new Set(this.shownIds());
+    for (const g of fam) {
+      const data = shown.has(g.id) ? this.cache.get(g.id) : undefined;
+      if (!data) continue;
+      out.push({ layer: { id: g.id, letter: letters.get(g.id) ?? "", title: g.title, isBase: false }, ...data, graph: g });
+    }
+    return out;
+  }
+
+  /** Match up the nodes of the graphs drawn: a subgraph's root is the node
+   *  it was made from; otherwise the same title (in the same band) is the
+   *  same thing. A graph's own nodes are never merged with each other. */
+  private groups(data: ReturnType<TimelineView["layerData"]>): Map<string, Group> {
+    const groupOf = new Map<string, Group>();
+    const byTitle = new Map<string, Group[]>();
+    const roots = new Map<string, string>();
+    for (const d of data) {
+      const r = d.nodes.find((n) => n.root);
+      if (r) roots.set(d.layer.id, r.id);
+    }
+    const has = (g: Group, layer: string) => g.sources.some((s) => s.layer === layer);
+    for (const d of data) {
+      const L = d.layer.id;
+      for (const n of d.nodes) {
+        const src: Source = { layer: L, node: n, span: nodeSpan(n) };
+        const candidates: (Group | undefined)[] = [];
+        // This graph's root ↔ the node in its parent it was made from.
+        if (d.graph?.parentId && d.graph.parentNodeId && roots.get(L) === n.id) {
+          candidates.push(groupOf.get(`${d.graph.parentId}:${d.graph.parentNodeId}`));
+        }
+        // A node here that a subgraph (already placed) was made from.
+        for (const c of data) {
+          if (c.graph?.parentId === L && c.graph.parentNodeId === n.id && roots.has(c.layer.id)) {
+            candidates.push(groupOf.get(`${c.layer.id}:${roots.get(c.layer.id)}`));
+          }
+        }
+        const tk = titleKey(n);
+        const key = tk ? `${sectionOf(n.kind ?? "other")}|${tk}` : "";
+        if (key) candidates.push(...(byTitle.get(key) ?? []));
+        let g = candidates.find((c): c is Group => !!c && !has(c, L));
+        if (!g) {
+          g = { sources: [] };
+          if (key) (byTitle.get(key) ?? byTitle.set(key, []).get(key)!).push(g);
+        }
+        g.sources.push(src);
+        groupOf.set(`${L}:${n.id}`, g);
+      }
+    }
+    return groupOf;
+  }
+
+  private collect(): LineageNode[] {
+    const base = this.baseId();
+    const data = this.layerData();
+    this.active = data.map((d) => d.layer);
+    const order = new Map(this.active.map((l, i) => [l.id, i]));
+    const letter = new Map(this.active.map((l) => [l.id, l.letter]));
+    const several = this.active.length > 1;
+    const byGraph = this.byGraph();
+    const groupOf = this.groups(data);
     this.items = [];
     this.byId.clear();
-    const undated: LineageNode[] = [];
-    for (const n of st.nodes()) {
-      const span = nodeSpan(n);
-      if (!span) { undated.push(n); continue; }
+    this.links = [];
+    // graph:node → the key of the item it is drawn as.
+    const keyOf = new Map<string, string>();
+    const keyFor = (s: Source) => s.layer === base ? s.node.id : `${s.layer}:${s.node.id}`;
+
+    const add = (home: Source, group: Group, layers: string[]) => {
+      const n = home.node;
+      const span = home.span!;
       const kind = n.kind ?? "other";
       let from = span.start, to = span.end ?? span.start, fade = false, bar = to > from;
       if (!bar && span.open) { to = Math.max(from + 1, THIS_YEAR); fade = true; bar = true; }
@@ -350,16 +766,59 @@ export class TimelineView {
         fade = true;
         bar = to > from;
       }
+      const baseSrc = byGraph ? (home.layer === base ? home : undefined) : group.sources.find((s) => s.layer === base);
+      const badges = !byGraph && several && !(layers.length === 1 && layers[0] === base)
+        ? layers.map((l) => letter.get(l) ?? "").sort((a, b) => a.length - b.length || a.localeCompare(b)) : [];
       const item: Item = {
-        node: n, span, kind, bar, from, to, fade,
-        label: n.title.trim() || "Untitled",
+        key: baseSrc ? baseSrc.node.id : keyFor(home),
+        home, node: baseSrc?.node ?? n, baseId: baseSrc?.node.id ?? null, layers, group,
+        span, kind, bar, from, to, fade,
+        label: (baseSrc?.node ?? n).title.trim() || "Untitled",
         date: formatSpan(span),
-        labelW: 0, section: 0, row: 0, x0: 0, x1: 0, y: 0, inside: false,
+        badges,
+        labelW: 0, row: 0, x0: 0, x1: 0, y: 0, inside: false,
       };
-      item.labelW = this.textWidth(item.label, 600) + (bar ? 0 : 8 + this.textWidth(item.date, 400, 11));
+      item.labelW = this.textWidth(item.label, 600) + badges.length * BADGE_W + (badges.length ? 4 : 0)
+        + (bar ? 0 : 8 + this.textWidth(item.date, 400, 11));
       this.items.push(item);
-      this.byId.set(n.id, item);
+      this.byId.set(item.key, item);
+      return item;
+    };
+
+    const seen = new Set<Group>();
+    for (const d of data) {
+      for (const n of d.nodes) {
+        const g = groupOf.get(`${d.layer.id}:${n.id}`)!;
+        if (byGraph) {
+          const s = g.sources.find((x) => x.layer === d.layer.id && x.node.id === n.id)!;
+          if (s.span) keyOf.set(`${s.layer}:${n.id}`, add(s, g, [s.layer]).key);
+          continue;
+        }
+        if (seen.has(g)) continue;
+        seen.add(g);
+        // The best date among the graphs it is in.
+        const home = [...g.sources].sort((a, b) => spanScore(b, base) - spanScore(a, base)
+          || (order.get(a.layer) ?? 0) - (order.get(b.layer) ?? 0))[0];
+        if (!home.span) continue;
+        const layers = [...new Set(g.sources.map((s) => s.layer))].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+        const it = add(home, g, layers);
+        for (const s of g.sources) keyOf.set(`${s.layer}:${s.node.id}`, it.key);
+      }
     }
+
+    // Connections, between items, from every graph drawn.
+    const seenLink = new Set<string>();
+    for (const d of data) {
+      for (const e of d.edges) {
+        const a = keyOf.get(`${d.layer.id}:${e.from}`), b = keyOf.get(`${d.layer.id}:${e.to}`);
+        if (!a || !b || a === b) continue;
+        const k = `${a}\n${b}\n${e.label}`;
+        if (seenLink.has(k)) continue;
+        seenLink.add(k);
+        this.links.push({ from: a, to: b, label: e.label });
+      }
+    }
+
     if (this.items.length) {
       let lo = Infinity, hi = -Infinity;
       for (const it of this.items) { lo = Math.min(lo, it.from); hi = Math.max(hi, it.to); }
@@ -368,7 +827,9 @@ export class TimelineView {
       this.minYear = Math.floor(lo - pad);
       this.maxYear = Math.ceil(hi + pad);
     }
-    return undated;
+    // This graph's nodes with no date here (nor, arranged by kind, in any
+    // other graph they are in).
+    return data[0].nodes.filter((n) => !keyOf.has(`${base}:${n.id}`));
   }
 
   private textWidth(text: string, weight: number, size = 12): number {
@@ -384,33 +845,50 @@ export class TimelineView {
     return PAD_X + (year - this.minYear) * this.ppy;
   }
 
-  /** Put every item in its kind's band, in the first row it fits. */
-  private layout(): { height: number; width: number; bands: { label: string; top: number; height: number }[] } {
-    const bands: { label: string; top: number; height: number }[] = [];
+  /** Put every item in its kind's band, in the first row it fits; arranged
+   *  by graph, each graph has a block of bands of its own. */
+  private layout(): { height: number; width: number; bands: Band[] } {
+    const bands: Band[] = [];
     let top = AXIS_H + 10;
     let right = this.x(this.maxYear) + PAD_X;
-    SECTIONS.forEach((sec, si) => {
-      const list = this.items.filter((it) => sec.kinds.includes(it.kind)).sort((a, b) => a.from - b.from || b.to - a.to);
-      if (list.length === 0) return;
-      const rows: number[] = [];
-      for (const it of list) {
-        it.section = si;
-        it.x0 = this.x(it.from);
-        it.x1 = it.bar ? Math.max(this.x(it.to), it.x0 + 8) : it.x0;
-        it.inside = it.bar && it.labelW + 18 <= it.x1 - it.x0;
-        const left = it.bar ? it.x0 : it.x0 - 7;
-        const end = it.bar ? (it.inside ? it.x1 : it.x1 + 8 + it.labelW) : it.x0 + 10 + it.labelW;
-        let row = rows.findIndex((r) => r <= left);
-        if (row < 0) { row = rows.length; rows.push(0); }
-        rows[row] = end + 12;
-        it.row = row;
-        it.y = top + HEAD_H + row * (ROW_H + ROW_GAP);
-        right = Math.max(right, end + PAD_X);
+    const blocks = this.byGraph()
+      ? this.active.map((l) => ({ layer: l as Layer | undefined, items: this.items.filter((it) => it.home.layer === l.id) }))
+      : [{ layer: undefined as Layer | undefined, items: this.items }];
+    for (const block of blocks) {
+      if (!block.items.length) continue;
+      const start = top;
+      let head: Band | undefined;
+      if (block.layer) {
+        head = { label: block.layer.title, top, height: 0, layer: block.layer };
+        bands.push(head);
+        top += LAYER_H;
       }
-      const height = HEAD_H + rows.length * (ROW_H + ROW_GAP);
-      bands.push({ label: sec.label, top, height });
-      top += height + SECTION_GAP;
-    });
+      for (const sec of SECTIONS) {
+        const list = block.items.filter((it) => sec.kinds.includes(it.kind)).sort((a, b) => a.from - b.from || b.to - a.to);
+        if (list.length === 0) continue;
+        const rows: number[] = [];
+        for (const it of list) {
+          it.x0 = this.x(it.from);
+          it.x1 = it.bar ? Math.max(this.x(it.to), it.x0 + 8) : it.x0;
+          it.inside = it.bar && it.labelW + 18 <= it.x1 - it.x0;
+          const left = it.bar ? it.x0 : it.x0 - 7;
+          const end = it.bar ? (it.inside ? it.x1 : it.x1 + 8 + it.labelW) : it.x0 + 10 + it.labelW;
+          let row = rows.findIndex((r) => r <= left);
+          if (row < 0) { row = rows.length; rows.push(0); }
+          rows[row] = end + 12;
+          it.row = row;
+          it.y = top + HEAD_H + row * (ROW_H + ROW_GAP);
+          right = Math.max(right, end + PAD_X);
+        }
+        const height = HEAD_H + rows.length * (ROW_H + ROW_GAP);
+        bands.push({ label: sec.label, top, height });
+        top += height + SECTION_GAP;
+      }
+      if (head) {
+        head.height = top - start;
+        top += LAYER_GAP;
+      }
+    }
     return { height: top + 10, width: right, bands };
   }
 
@@ -424,14 +902,16 @@ export class TimelineView {
   render(): void {
     if (!this.el) return;
     const keepYear = this.fitted ? this.yearAt(0) : null;
+    this.ensureLoaded();
     const undated = this.collect();
     if (!this.fitted) this.ppy = this.fitPPY();
     this.renderUndated(undated);
     this.renderHead(undated.length);
+    this.renderLayersBtn();
     if (this.items.length === 0) {
       this.canvas.replaceChildren(Object.assign(document.createElement("div"), {
         className: "cn-tl-empty",
-        textContent: this.board.state.nodes().length
+        textContent: this.board.state.nodes().length || this.active.length > 1
           ? "No node has a date yet. Add years to nodes, or use Find dates."
           : "There are no nodes on this board yet.",
       }));
@@ -453,17 +933,19 @@ export class TimelineView {
     const c = this.canvas;
     c.style.width = `${Math.ceil(width)}px`;
     c.style.height = `${Math.ceil(height)}px`;
+    // Bands and the axis run the panel's width when the timeline is shorter.
+    const full = Math.max(Math.ceil(width), this.scroller.clientWidth);
     const frag = document.createDocumentFragment();
 
     // Grid and axis.
     const step = this.tickStep();
     const grid = document.createElementNS(SVG_NS, "svg");
     grid.classList.add("cn-tl-grid");
-    grid.setAttribute("width", String(Math.ceil(width)));
+    grid.setAttribute("width", String(full));
     grid.setAttribute("height", String(Math.ceil(height)));
     const axis = document.createElement("div");
     axis.className = "cn-tl-axis";
-    axis.style.width = `${Math.ceil(width)}px`;
+    axis.style.width = `${full}px`;
     const first = Math.ceil(this.minYear / step) * step;
     for (let y = first; y <= this.maxYear; y += step) {
       if (y === 0) continue;
@@ -499,28 +981,63 @@ export class TimelineView {
       band.className = "cn-tl-band";
       band.style.top = `${b.top}px`;
       band.style.height = `${b.height}px`;
-      band.style.width = `${Math.ceil(width)}px`;
+      band.style.width = `${full}px`;
       const label = document.createElement("div");
-      label.className = "cn-tl-band-label";
-      label.textContent = b.label;
+      if (b.layer) {
+        band.classList.add("is-layer");
+        label.className = "cn-tl-layer-label";
+        const badge = document.createElement("span");
+        badge.className = `cn-tl-badge${b.layer.isBase ? " is-base" : ""}`;
+        badge.textContent = b.layer.letter;
+        const name = document.createElement("span");
+        name.textContent = b.label || "Untitled";
+        label.append(badge, name);
+        if (b.layer.isBase) {
+          const note = document.createElement("span");
+          note.className = "cn-tl-layer-note";
+          note.textContent = "this graph";
+          label.append(note);
+        }
+      } else {
+        label.className = "cn-tl-band-label";
+        label.textContent = b.label;
+      }
       band.append(label);
       frag.append(band);
     }
 
     const people = this.items.filter((it) => it.kind === "person" && it.bar);
     const worksBy = new Map<string, Item[]>();
+    const byGraph = this.byGraph();
     for (const w of this.items.filter((it) => it.kind === "work")) {
-      for (const p of creatorsOf(w, people, this.board)) {
-        (worksBy.get(p.node.id) ?? worksBy.set(p.node.id, []).get(p.node.id)!).push(w);
+      const candidates = byGraph ? people.filter((p) => p.home.layer === w.home.layer) : people;
+      for (const p of creatorsOf(w, candidates, this.links)) {
+        (worksBy.get(p.key) ?? worksBy.set(p.key, []).get(p.key)!).push(w);
       }
     }
     const faded = this.board.state.fadedKinds;
+    const base = this.baseId();
     for (const it of this.items) {
       const el = document.createElement("div");
-      el.dataset.node = it.node.id;
+      el.dataset.node = it.key;
       el.style.setProperty("--kind", KIND_COLORS[it.kind]);
       el.classList.toggle("is-faded", faded.has(it.kind));
       el.classList.toggle("is-approx", !!it.span.approx);
+      el.classList.toggle("is-elsewhere", !it.layers.includes(base));
+      const label = document.createElement("span");
+      label.className = "cn-tl-label";
+      label.textContent = it.label;
+      if (it.badges.length) {
+        const badges = document.createElement("span");
+        badges.className = "cn-tl-badges";
+        for (const l of it.badges) {
+          const b = document.createElement("span");
+          b.className = "cn-tl-badge";
+          b.textContent = l;
+          badges.append(b);
+        }
+        label.append(badges);
+      }
       if (it.bar) {
         el.className += " cn-tl-item cn-tl-bar";
         el.classList.toggle("is-fading", it.fade);
@@ -531,16 +1048,13 @@ export class TimelineView {
         const fill = document.createElement("span");
         fill.className = "cn-tl-fill";
         // Their works, as ticks along the strip.
-        for (const w of worksBy.get(it.node.id) ?? []) {
+        for (const w of worksBy.get(it.key) ?? []) {
           if (w.from < it.from || w.from > it.to) continue;
           const tick = document.createElement("span");
           tick.className = "cn-tl-work-tick";
           tick.style.left = `${this.x(w.from) - it.x0}px`;
           fill.append(tick);
         }
-        const label = document.createElement("span");
-        label.className = "cn-tl-label";
-        label.textContent = it.label;
         el.append(fill, label);
       } else {
         el.className += ` cn-tl-item cn-tl-point ${it.kind === "work" ? "is-work" : ""}`;
@@ -548,9 +1062,6 @@ export class TimelineView {
         el.style.top = `${it.y}px`;
         const mark = document.createElement("span");
         mark.className = "cn-tl-mark";
-        const label = document.createElement("span");
-        label.className = "cn-tl-label";
-        label.textContent = it.label;
         const date = document.createElement("span");
         date.className = "cn-tl-date";
         date.textContent = it.date;
@@ -574,14 +1085,15 @@ export class TimelineView {
 
   private renderHead(undated: number): void {
     const n = this.items.length;
-    this.count.textContent = `${n} dated${undated ? ` · ${undated} without a date` : ""}`;
+    const graphs = this.active.length;
+    this.count.textContent = `${n} dated${undated ? ` · ${undated} without a date` : ""}${graphs > 1 ? ` · ${graphs} graphs` : ""}`;
     const want = this.toDate();
     this.findBtn.hidden = want.length === 0 && !this.finding;
     this.findBtn.disabled = this.finding;
     this.findBtn.innerHTML = `${I.sparkle}<span>${this.finding ? "Finding dates…" : `Find dates (${want.length})`}</span>`;
     this.findBtn.title = this.finding
       ? "Asking the AI for years"
-      : `Ask the AI for the years of ${want.length} node${want.length === 1 ? "" : "s"} with no date, or only a rough one`;
+      : `Ask the AI for the years of ${want.length} node${want.length === 1 ? "" : "s"} in this graph with no date, or only a rough one`;
   }
 
   private renderUndated(list: LineageNode[]): void {
@@ -642,11 +1154,16 @@ export class TimelineView {
 
   private paintSelection(): void {
     const sel = this.selected && this.byId.has(this.selected) ? this.selected : null;
-    const related = new Map<string, string>();
+    const related = new Map<string, { label: string; same: boolean }>();
     if (sel) {
-      for (const e of this.board.state.edges) {
-        if (e.from === sel && this.byId.has(e.to)) related.set(e.to, e.label);
-        if (e.to === sel && this.byId.has(e.from)) related.set(e.from, e.label);
+      for (const e of this.links) {
+        if (e.from === sel && this.byId.has(e.to)) related.set(e.to, { label: e.label, same: false });
+        if (e.to === sel && this.byId.has(e.from)) related.set(e.from, { label: e.label, same: false });
+      }
+      // Arranged by graph: the same node in the other graphs.
+      const group = this.byId.get(sel)!.group;
+      for (const it of this.items) {
+        if (it.key !== sel && it.group === group && !related.has(it.key)) related.set(it.key, { label: "", same: true });
       }
     }
     this.canvas.classList.toggle("has-selection", !!sel);
@@ -660,17 +1177,27 @@ export class TimelineView {
     svg.replaceChildren();
     if (!sel) return;
     const a = this.byId.get(sel)!;
-    for (const [id, label] of related) {
+    // Labels already placed: the same words close by are drawn once, and
+    // different words are moved up out of each other's way.
+    const placed: { x: number; y: number; text: string }[] = [];
+    for (const [id, { label, same }] of related) {
       const b = this.byId.get(id)!;
       const p = this.anchor(a, b), q = this.anchor(b, a);
       const path = document.createElementNS(SVG_NS, "path");
       const my = (p.y + q.y) / 2;
       path.setAttribute("d", `M${p.x},${p.y} C${p.x},${my} ${q.x},${my} ${q.x},${q.y}`);
+      if (same) path.classList.add("is-same");
       svg.append(path);
       if (label) {
+        const x = (p.x + q.x) / 2 + 4;
+        let y = my - 3;
+        const near = (o: { x: number; y: number }) => Math.abs(o.x - x) < 90 && Math.abs(o.y - y) < 13;
+        if (placed.some((o) => o.text === label && Math.abs(o.x - x) < 120 && Math.abs(o.y - y) < 32)) continue;
+        for (let i = 0; i < 4 && placed.some(near); i++) y -= 13;
+        placed.push({ x, y, text: label });
         const t = document.createElementNS(SVG_NS, "text");
-        t.setAttribute("x", String((p.x + q.x) / 2 + 4));
-        t.setAttribute("y", String(my - 3));
+        t.setAttribute("x", String(x));
+        t.setAttribute("y", String(y));
         t.textContent = label;
         svg.append(t);
       }
@@ -695,20 +1222,28 @@ export class TimelineView {
     lines.push(["cn-tl-tip-meta", [kind, it.date].filter(Boolean).join(" · ")]);
     lines.push(["cn-tl-tip-title", it.label]);
     if (it.node.summary) lines.push(["cn-tl-tip-summary", it.node.summary]);
-    const people = this.items.filter((p) => p.kind === "person" && p.bar);
+    const byGraph = this.byGraph();
+    const people = this.items.filter((p) => p.kind === "person" && p.bar && (!byGraph || p.home.layer === it.home.layer));
     if (it.kind === "work") {
-      for (const p of creatorsOf(it, people, this.board)) {
+      for (const p of creatorsOf(it, people, this.links)) {
         if (p.span.approx || p.span.fromLabel && p.span.end === undefined && !p.span.open) continue;
         const age = it.from - p.from;
         if (age > 0 && age < 110) lines.push(["cn-tl-tip-age", `${p.label} was ${age}`]);
       }
     } else if (it.kind === "person" && !it.span.approx) {
-      const works = this.items.filter((w) => w.kind === "work" && creatorsOf(w, [it], this.board).length)
+      const works = this.items
+        .filter((w) => w.kind === "work" && (!byGraph || w.home.layer === it.home.layer) && creatorsOf(w, [it], this.links).length)
         .sort((a, b) => a.from - b.from).slice(0, 6);
       for (const w of works) {
         const age = w.from - it.from;
         if (age > 0 && age < 110) lines.push(["cn-tl-tip-age", `${w.label}: ${formatYear(w.from)}, at ${age}`]);
       }
+    }
+    if (this.active.length > 1) {
+      const names = it.layers.map((l) => this.active.find((a) => a.id === l)).filter((l): l is Layer => !!l)
+        .map((l) => `${l.letter} · ${l.title || "Untitled"}${l.isBase ? " (this graph)" : ""}`);
+      lines.push(["cn-tl-tip-layers", `In ${names.join("; ")}`]);
+      if (!it.baseId) lines.push(["cn-tl-tip-hint", "Double-click to open it in its graph"]);
     }
     this.tip.replaceChildren(...lines.filter(([, t]) => t).map(([cls, text]) => {
       const d = document.createElement("div");

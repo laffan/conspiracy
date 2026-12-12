@@ -1111,3 +1111,58 @@ body.outline-open .cn-timeline { right: calc(var(--outline-w, 280px) + 22px + va
 .cn-tl-tip-title { font-weight: 600; margin: 1px 0 3px; }
 .cn-tl-tip-summary { color: color-mix(in srgb, var(--fg) 80%, transparent); }
 .cn-tl-tip-age { margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+.cn-tl-tip-layers { margin-top: 5px; font-size: 11px; color: var(--muted); }
+.cn-tl-tip-hint { font-size: 11px; color: var(--accent); }
+/* Layers: the related graphs shown on the same timeline. */
+.cn-tl-layers-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-right: 2px; }
+.cn-tl-layers-btn svg { width: 15px; height: 15px; color: var(--accent); }
+.cn-tl-layers-btn[hidden] { display: none; }
+.cn-tl-layers-btn.is-active { border-color: var(--accent); }
+.cn-tl-layers-n { font-size: 11px; font-weight: 600; color: var(--accent); }
+.cn-tl-menu {
+  position: absolute;
+  z-index: 40;
+  width: 310px;
+  max-height: calc(100% - 90px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.cn-tl-menu-label { padding: 5px 6px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.cn-tl-menu-label:not(:first-child) { margin-top: 6px; padding-top: 9px; border-top: 1px solid var(--hairline); }
+.cn-tl-layer-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px 5px calc(6px + var(--depth, 0) * 16px); border-radius: 6px; cursor: pointer; }
+.cn-tl-layer-row:hover { background: var(--hover); }
+.cn-tl-layer-row input { flex: none; margin: 0; accent-color: var(--accent); }
+.cn-tl-layer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cn-tl-layer-note { flex: none; font-size: 11px; font-weight: 400; color: var(--muted); }
+.cn-tl-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 11%, transparent);
+  color: color-mix(in srgb, var(--fg) 72%, transparent);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+}
+.cn-tl-badge.is-base { background: var(--accent); color: #fff; }
+.cn-tl-badges { display: inline-flex; gap: 2px; margin-left: 4px; vertical-align: 1px; }
+.cn-tl-bar:not(.is-outside) .cn-tl-badge { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.cn-tl-seg { display: flex; margin: 2px 6px; border: 1px solid var(--hairline); border-radius: 7px; overflow: hidden; }
+.cn-tl-seg button { flex: 1; height: 26px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.cn-tl-seg button + button { border-left: 1px solid var(--hairline); }
+.cn-tl-seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.cn-tl-seg button:disabled { color: var(--muted); cursor: default; }
+.cn-tl-menu-hint { padding: 6px 6px 3px; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.cn-tl-band.is-layer { border-top: 1px solid color-mix(in srgb, var(--fg) 24%, transparent); background: color-mix(in srgb, var(--fg) 2.5%, transparent); }
+.cn-tl-layer-label { position: sticky; left: 0; display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px 0; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.cn-tl-links path.is-same { stroke-dasharray: 2 4; opacity: 0.6; }

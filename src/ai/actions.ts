@@ -16,6 +16,7 @@
 // run alongside others, and is cancellable. Results are written into the
 // board as one undoable step; anything the user typed meanwhile wins.
 
+import type { ProjectView } from "../project/model";
 import type { Board } from "../canvas/board";
 import type { Edge, LineageNode, NodeLink, Point } from "../canvas/types";
 import { DEFAULT_NODE_WIDTH } from "../canvas/types";
@@ -39,6 +40,8 @@ export interface AIHost {
   /** The current project's base prompt. */
   subject(): string;
   setSubject(subject: string): void;
+  /** How the open project is seen; a new graph is built centred on it. */
+  view(): ProjectView;
   onBusyChange(busy: boolean): void;
 }
 
@@ -108,11 +111,17 @@ export class AIController {
 
   // ---------- initial graph ----------
 
+  /** Build a graph from the subject, centred on the open project's view:
+   *  a timeline-centred build asks for nodes spread through time, every one
+   *  dated; a graph-centred one for the clearest threads (dated too, where
+   *  the years are known). Both are connected graphs. */
   async buildInitialGraph(subject: string, instruction?: string): Promise<void> {
     subject = subject.trim();
     if (!subject || !this.ready()) return;
     this.host.setSubject(subject);
-    await this.buildGraph({ title: subject }, (ai) => graphPrompt(subject, ai.maxNodes, ai.maxDepth, instruction), false);
+    const view = this.host.view();
+    await this.buildGraph({ title: subject }, (ai) => graphPrompt(subject, ai.maxNodes, ai.maxDepth, view, instruction), false,
+      view === "timeline" ? "Building the timeline" : "Building the lineage");
   }
 
   /** Build the graph of a new subgraph project (already open) from a node
@@ -124,7 +133,9 @@ export class AIController {
       title: source.title, kind: source.kind, year: source.year, dates: source.dates, summary: source.summary,
       creators: source.creators, ref: source.ref, portrait: source.portrait, image: source.image,
     };
-    await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth), true);
+    const view = this.host.view();
+    await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth, view), true,
+      view === "timeline" ? "Building the timeline" : "Building the lineage");
   }
 
   /** Can the AI run? Says what is missing (the API key) if not. */
@@ -132,7 +143,7 @@ export class AIController {
     return this.ready();
   }
 
-  private async buildGraph(rootPatch: Partial<LineageNode>, prompt: (ai: typeof settings.value.ai) => string, keepTitle: boolean): Promise<void> {
+  private async buildGraph(rootPatch: Partial<LineageNode>, prompt: (ai: typeof settings.value.ai) => string, keepTitle: boolean, busyLabel: string): Promise<void> {
     const b = this.board;
     const st = b.state;
     const ai = { ...settings.value.ai };
@@ -147,7 +158,7 @@ export class AIController {
       : { x: view.minX + (view.maxX - view.minX) * 0.08, y: (view.minY + view.maxY) / 2 - 40 };
     const root = b.addNode(at, { ...rootPatch, root: true }, false);
     if (existing) b.focusShape(root.id, false);
-    const stop = this.ticker(root.id, "Building the lineage");
+    const stop = this.ticker(root.id, busyLabel);
     let result: unknown;
     try {
       result = await this.run((signal) => completeJSON(ai, {

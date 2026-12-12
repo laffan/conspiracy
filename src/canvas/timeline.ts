@@ -19,11 +19,15 @@
 // to the same node in the other graphs. Only the open graph's nodes can be
 // dated from here; the others are read from their saved projects.
 //
+// The timeline is one of the project's two views, beside the graph (the
+// Graph | Timeline switch, or ⇧Y): the bottom toolbar's zoom and fit work
+// on it, and selecting a node elsewhere (the outline) selects it here.
+//
 //   click          show its connections on the timeline (and select it)
-//   double-click   close the view and go to the node on the canvas (in
-//                  its own graph, if it is only in another one)
-//   drag / scroll  move along; pinch, ⌘ / ⌥ + wheel, + / − zoom; 0 fits
-//   esc / ×        close
+//   double-click   go to the node in the graph view (in its own graph, if
+//                  it is only in another one)
+//   drag / scroll  move along; pinch, ⌘ / ⌥ + wheel, + / − zoom; 0 or 1 fits
+//   esc            clear the selection
 
 import type { Board } from "./board";
 import type { Edge, LineageNode, NodeKind, Shape } from "./types";
@@ -219,6 +223,7 @@ export class TimelineView {
   private refitOnLoad = false;
   private selected: string | null = null;
   private finding = false;
+  private building = false;
   private queued = false;
   private offState: (() => void) | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
@@ -240,10 +245,10 @@ export class TimelineView {
     if (e.key === "Escape") {
       if (this.menu) this.closeMenu();
       else if (this.selected) this.select(null);
-      else this.close();
+      else used = false;
     } else if (!mod && (e.key === "=" || e.key === "+")) this.zoomBy(1.4);
     else if (!mod && (e.key === "-" || e.key === "_")) this.zoomBy(1 / 1.4);
-    else if (!mod && e.key === "0") this.fit();
+    else if (!mod && (e.key === "0" || e.key === "1")) this.fit();
     else if (!mod && e.key === "Y") this.close();
     else used = false;
     if (used) {
@@ -283,6 +288,7 @@ export class TimelineView {
         this.resetLayers();
       }
       if (keys.some((k) => k === "shapes" || k === "edges" || k === "loaded")) this.schedule();
+      else if (keys.includes("selectedIds")) this.followSelection();
     });
     window.addEventListener("keydown", this.onKey, true);
     this.board.root.classList.add("is-timeline");
@@ -306,6 +312,23 @@ export class TimelineView {
     this.pan = null;
     this.pinch = null;
     this.board.root.dispatchEvent(new Event("cn-timeline"));
+  }
+
+  /** An AI request is running (or has finished): while the timeline is
+   *  empty it says that it is being built. */
+  setBusy(busy: boolean): void {
+    if (this.building === busy) return;
+    this.building = busy;
+    if (this.el) this.schedule();
+  }
+
+  /** A node selected somewhere else (the outline, a search) is selected
+   *  and scrolled into view here too. */
+  private followSelection(): void {
+    const sel = [...this.board.state.selectedIds];
+    if (sel.length !== 1 || sel[0] === this.selected || !this.byId.has(sel[0])) return;
+    this.select(sel[0]);
+    this.reveal(sel[0]);
   }
 
   /** The list of projects changed (one added, renamed or removed). */
@@ -353,23 +376,7 @@ export class TimelineView {
     this.findBtn.type = "button";
     this.findBtn.className = "cn-btn cn-tl-find";
     this.findBtn.addEventListener("click", () => { void this.findDates(); });
-    const btn = (svg: string, label: string, run: () => void) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "cn-icon-btn";
-      b.title = label;
-      b.setAttribute("aria-label", label);
-      b.innerHTML = svg;
-      b.addEventListener("click", run);
-      return b;
-    };
-    head.append(
-      icon, title, this.count, spacer, this.layersBtn, this.findBtn,
-      btn(I.zoomOut, "Zoom out (−)", () => this.zoomBy(1 / 1.4)),
-      btn(I.zoomIn, "Zoom in (+)", () => this.zoomBy(1.4)),
-      btn(I.fit, "Fit the whole timeline (0)", () => this.fit()),
-      btn(I.close, "Close timeline (esc)", () => this.close()),
-    );
+    head.append(icon, title, this.count, spacer, this.layersBtn, this.findBtn);
 
     this.scroller = document.createElement("div");
     this.scroller.className = "cn-tl-scroll";
@@ -909,12 +916,26 @@ export class TimelineView {
     this.renderHead(undated.length);
     this.renderLayersBtn();
     if (this.items.length === 0) {
-      this.canvas.replaceChildren(Object.assign(document.createElement("div"), {
-        className: "cn-tl-empty",
-        textContent: this.board.state.nodes().length || this.active.length > 1
-          ? "No node has a date yet. Add years to nodes, or use Find dates."
-          : "There are no nodes on this board yet.",
-      }));
+      const empty = document.createElement("div");
+      empty.className = "cn-tl-empty";
+      if (this.building) {
+        // The subject is on the board, waiting for the rest: not "undated".
+        this.undated.hidden = true;
+        this.count.textContent = "";
+        this.findBtn.hidden = true;
+        empty.classList.add("is-building");
+        empty.innerHTML = `<span class="cn-spinner"></span><span>Building the timeline…</span>`;
+      } else if (this.board.state.nodes().length || this.active.length > 1) {
+        empty.textContent = "No node has a date yet. Add years to nodes, or use Find dates.";
+      } else {
+        const title = document.createElement("p");
+        title.className = "cn-tl-empty-title";
+        title.textContent = "Name a subject above and build its timeline.";
+        const sub = document.createElement("p");
+        sub.textContent = "The same nodes, connected, make its graph: switch views at any time.";
+        empty.append(title, sub);
+      }
+      this.canvas.replaceChildren(empty);
       this.canvas.style.width = "";
       this.canvas.style.height = "";
       return;
@@ -1086,7 +1107,9 @@ export class TimelineView {
   private renderHead(undated: number): void {
     const n = this.items.length;
     const graphs = this.active.length;
-    this.count.textContent = `${n} dated${undated ? ` · ${undated} without a date` : ""}${graphs > 1 ? ` · ${graphs} graphs` : ""}`;
+    this.count.textContent = n || undated
+      ? `${n} dated${undated ? ` · ${undated} without a date` : ""}${graphs > 1 ? ` · ${graphs} graphs` : ""}`
+      : "";
     const want = this.toDate();
     this.findBtn.hidden = want.length === 0 && !this.finding;
     this.findBtn.disabled = this.finding;

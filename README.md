@@ -4,8 +4,9 @@ A canvas for mapping conceptual lineages: where an idea, person or work comes
 from, and what it feeds into. You give it a subject ("José van Dijck",
 "memory scholar José van Dijck", "mediated memory"), and an AI model sketches
 a first graph of titled nodes with one- or two-sentence summaries, joined by
-edges labelled with a word or two. From there you grow it by hand or by
-asking for more.
+edges labelled with a word or two, and dated where the years are known. You
+read it as a graph or as a timeline, the same nodes either way. From there
+you grow it by hand or by asking for more.
 
 It runs as a Tauri 2 app on macOS and iPad, and as a reduced web version for
 GitHub Pages. The canvas layer (ink engine, selection, drag areas, minimap,
@@ -14,11 +15,33 @@ outline, flowchart navigation) is ported from the Notebook in
 
 ## Using it
 
-- **Build Initial Graph.** Type a subject in the bar at the top and press
-  the button (or ↩). ⌘-click the button, or press ⌘↩, to add instructions
-  first ("focus on media theory", "stay before 1950", …). Once the board has
-  a graph the bar is hidden. Press / or the ✦ button at the top right to
-  bring it back for another graph.
+- **Graph | Timeline.** A project has two views, as equals: the graph (the
+  nodes and their connections on the canvas) and the timeline (the same
+  nodes along a line of years). The switch for them sits at the top
+  centre; ⇧Y switches too.
+  - Each project reopens in the view it was left in, and the Projects list
+    shows it ("Timeline · 14 nodes"). New projects start in the view used
+    last.
+  - The bottom toolbar works on whichever view is showing. In the timeline,
+    the canvas tools step aside and zoom and fit act on the timeline.
+- **Build.** Type a subject in the bar at the top and press the button (or
+  ↩). The Graph | Timeline switch at the bar's left chooses what the build
+  is centred on, and the button says which ("Build graph", "Build
+  timeline").
+  - Centred on the graph, the AI follows the clearest threads of influence
+    from the subject.
+  - Centred on the timeline, it picks nodes that trace the subject through
+    time (its sources, the turning points, where it stands now), spread
+    across the whole period and with every node dated.
+  - Either way the result is the same kind of thing: connected nodes, every
+    one reachable from the subject, with years wherever the AI knows them.
+    The other view is always one click away. The project opens in the view
+    it was built for.
+  - ⌘-click the button, or press ⌘↩, to add instructions first ("focus on
+    media theory", "stay before 1950", …).
+  - Once the board has a graph the bar is put away and the switch stands
+    on its own in its place. Press / or the ✦ button at the top right to
+    bring the bar back for another build.
 - **Links.** Each node lists a few "potential links": directions the lineage
   could go next.
   - Clicking a link generates three new connected nodes from it.
@@ -131,8 +154,8 @@ outline, flowchart navigation) is ported from the Notebook in
   - The original node gets a button for each subgraph made from it. In
     the subgraph, the original project's name appears before its own at the
     top left; clicking it goes back to the node.
-- **Timeline.** The timeline button at the top right (or ⇧Y) shows the
-  graph's nodes along a line of years, over the faded canvas.
+- **Timeline.** The timeline view (the switch at the top centre, or ⇧Y)
+  shows the project's nodes along a line of years.
   - People are strips from birth to death. A strip runs to the present for
     the living, and fades out when the end is unknown. A tick on a strip
     marks each of that person's works on the map.
@@ -144,10 +167,14 @@ outline, flowchart navigation) is ported from the Notebook in
   - Hovering shows the node's summary. For a work it adds its author's age
     at publication; for a person, their works with the age at each.
   - Clicking an item shows its connections as lines (the rest fades) and
-    selects the node. Double-clicking (or double-tapping) goes to it on the
-    canvas.
-  - Drag or scroll to move along. Pinch, ⌘ / ⌥ + wheel, or + / − zoom; 0
-    fits the whole span. Esc clears the selection, then closes.
+    selects the node. Selecting a node elsewhere (in the outline) selects
+    it on the timeline too. Double-clicking (or double-tapping) goes to it
+    in the graph view.
+  - Drag or scroll to move along. Pinch, ⌘ / ⌥ + wheel, + / −, or the
+    bottom toolbar zoom; 0 or 1 (or the toolbar's fit button) fits the
+    whole span. Esc clears the selection.
+  - While a build is running on an empty project the timeline says so;
+    nodes appear on it as soon as the AI answers.
   - Dates come from the nodes. The AI now gives years with every node it
     writes (birth and death, publication, start and end). Otherwise the
     year label is read: "1998", "1866–1929", "b. 1950", "c. 1920s",
@@ -269,7 +296,7 @@ outline, flowchart navigation) is ported from the Notebook in
 | ⇧T | Line up the selected maps, or all of them |
 | Esc | Cancel a drag; otherwise back to Select, then clear the selection |
 | ⇧L | Lineage view of the selected node |
-| ⇧Y | Timeline |
+| ⇧Y | Switch between the graph and timeline views |
 | 1 / 2 | Fit all / fit selection |
 | ⌘= ⌘- ⌘0 | Zoom in / out / 100% |
 | ⌘\\ | Projects sidebar |
@@ -448,7 +475,8 @@ src/ai/                  providers (Anthropic, OpenAI), prompts, schemas, action
 src/refs/                DOI / PDF lookup (Crossref, OpenAlex), the Source button, and
                          photos of people (Wikipedia, Wikidata)
 src/ui/                  sidebar, settings modal, subgraph dialog, toolbar,
-                         subject bar, popovers, in-app browser, tooltips
+                         subject bar, Graph | Timeline switch, popovers,
+                         in-app browser, tooltips
 src/platform/            Tauri vs web: storage, files, HTTP, clipboard, Pencil, ⌘Z bridge
 src-tauri/               Tauri 2 shell (src/browser.rs: in-app browser),
                          tauri-plugin-pencil, tauri-plugin-browser-view

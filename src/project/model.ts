@@ -18,7 +18,12 @@ export interface ProjectFile {
   parent?: SubgraphParent;
   /** For a subgraph: how the researcher asked for the node to be used. */
   focus?: string;
+  /** How the project is seen: as a graph on the canvas or as a timeline.
+   *  Chosen when it is built and kept as the view it was last left in. */
+  view?: ProjectView;
 }
+
+export type ProjectView = "graph" | "timeline";
 
 export interface SubgraphParent {
   projectId: string;
@@ -35,6 +40,7 @@ export interface ProjectMeta {
   parentId?: string;
   parentNodeId?: string;
   focus?: string;
+  view?: ProjectView;
 }
 
 export function metaOf(p: ProjectFile): ProjectMeta {
@@ -45,6 +51,7 @@ export function metaOf(p: ProjectFile): ProjectMeta {
     parentId: p.parent?.projectId,
     parentNodeId: p.parent?.nodeId,
     focus: p.focus,
+    view: p.view,
   };
 }
 
@@ -79,5 +86,6 @@ export function parseProject(value: unknown): ProjectFile {
       ? { projectId: String(v.parent.projectId), nodeId: String(v.parent.nodeId || "") }
       : undefined,
     focus: typeof v.focus === "string" ? v.focus : undefined,
+    view: v.view === "timeline" || v.view === "graph" ? v.view : undefined,
   };
 }

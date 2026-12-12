@@ -9,9 +9,11 @@
 import { BoardState, CONTENT_KEYS } from "../canvas/state";
 import { generateId } from "../canvas/utils";
 import { projectStore } from "../platform/storage";
-import { newProject, parseProject, type ProjectFile, type ProjectMeta, type SubgraphParent } from "./model";
+import { newProject, parseProject, type ProjectFile, type ProjectMeta, type ProjectView, type SubgraphParent } from "./model";
 
 const LAST_KEY = "conspiracy.lastProject";
+/** The view last chosen for building: new projects start in it. */
+const VIEW_KEY = "conspiracy.lastView";
 const CONTENT_DELAY = 700;
 const CAMERA_DELAY = 2500;
 
@@ -81,7 +83,7 @@ export class ProjectController {
 
   async create(title = "Untitled"): Promise<ProjectFile> {
     await this.flush();
-    const file = newProject(generateId("p"), title);
+    const file: ProjectFile = { ...newProject(generateId("p"), title), view: lastView() };
     await projectStore.save(file);
     await this.refreshList();
     await this.open(file.id);
@@ -89,13 +91,14 @@ export class ProjectController {
   }
 
   /** A new project made from a node of the open one, listed under it. */
-  async createSubgraph(opts: { title: string; prompt: string; parent: SubgraphParent; focus: string }): Promise<ProjectFile> {
+  async createSubgraph(opts: { title: string; prompt: string; parent: SubgraphParent; focus: string; view: ProjectView }): Promise<ProjectFile> {
     await this.flush();
     const file: ProjectFile = {
       ...newProject(generateId("p"), opts.title.trim().slice(0, 120) || "Untitled"),
       prompt: opts.prompt,
       parent: opts.parent,
       focus: opts.focus,
+      view: opts.view,
     };
     await projectStore.save(file);
     await this.refreshList();
@@ -129,6 +132,22 @@ export class ProjectController {
       if (file) await projectStore.save({ ...file, title, updatedAt: Date.now() });
     }
     await this.refreshList();
+  }
+
+  /** The open project's view. */
+  get view(): ProjectView {
+    return this.current?.view ?? "graph";
+  }
+
+  /** Change the open project's view (kept with it), and make it the view
+   *  new projects start in. */
+  setView(view: ProjectView): void {
+    try { localStorage.setItem(VIEW_KEY, view); } catch { /* blocked */ }
+    if (!this.current || this.view === view) return;
+    this.current = { ...this.current, view };
+    this.dirty = true;
+    this.schedule(CONTENT_DELAY);
+    this.emit();
   }
 
   /** The base prompt for the open project (and its title, if untitled). */
@@ -213,4 +232,8 @@ export class ProjectController {
       .finally(() => { this.saving = null; });
     await this.saving;
   }
+}
+
+function lastView(): ProjectView {
+  try { return localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "graph"; } catch { return "graph"; }
 }

@@ -31,6 +31,8 @@ import { chooseFrom } from "./ui/popover";
 import { askSubgraph } from "./ui/subgraph-modal";
 import { staticCard } from "./canvas/node-layer";
 import type { TimelineGraph } from "./canvas/timeline";
+import type { ProjectView } from "./project/model";
+import { ViewSwitch } from "./ui/view-switch";
 import { subgraphContext } from "./ai/prompts";
 import { h } from "./ui/dom";
 import { I } from "./ui/icons";
@@ -114,7 +116,7 @@ async function boot(): Promise<void> {
     // Read while the parent is still on the board.
     const context = subgraphContext(state, nodeId, cur.prompt);
     const title = `${source.title}: ${focus}`;
-    await projects.createSubgraph({ title, prompt: title, parent: { projectId: cur.id, nodeId }, focus });
+    await projects.createSubgraph({ title, prompt: title, parent: { projectId: cur.id, nodeId }, focus, view: projects.view });
     void ai.buildSubgraph(source, focus, context);
   }
 
@@ -175,6 +177,8 @@ async function boot(): Promise<void> {
     build: (prompt, instruction) => { void ai.buildInitialGraph(prompt, instruction); },
     cancel: () => ai.cancelAll(),
     promptChanged: (prompt) => projects.setPrompt(prompt),
+    pickView: (v) => pickView(v),
+    visibilityChanged: (visible) => document.body.classList.toggle("promptbar-open", visible),
   });
 
   ai = new AIController(board, {
@@ -182,8 +186,31 @@ async function boot(): Promise<void> {
     openSettings: (tab) => modal.open(tab),
     subject: () => projects.current?.prompt ?? "",
     setSubject: (s) => projects.setPrompt(s),
-    onBusyChange: (busy) => promptBar.setBusy(busy),
+    view: () => projects.view,
+    onBusyChange: (busy) => {
+      promptBar.setBusy(busy);
+      board.timeline.setBusy(busy);
+    },
   }, refs);
+
+  // ---------- views ----------
+  // Graph and Timeline are the two views of a project, as equals: the
+  // switch sits top centre (inside the prompt bar while it is out, where it
+  // also says what a build is centred on), each project reopens in the
+  // view it was left in, and new projects start in the last one used.
+
+  const showView = (v: ProjectView) => {
+    if (v === "timeline") board.timeline.open(); else board.timeline.close();
+  };
+  function pickView(v: ProjectView): void {
+    projects.setView(v);
+    showView(v);
+  }
+  const topViews = new ViewSwitch("View", {
+    graph: "Graph: the nodes and their connections on the canvas (⇧Y switches)",
+    timeline: "Timeline: the same nodes along a line of years (⇧Y switches)",
+  }, pickView, "cn-topviews cn-ui");
+  document.body.append(topViews.el);
 
   const title = h("button", { class: "cn-project-name", type: "button", title: "Projects" });
   const sidebarBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Projects", "aria-label": "Projects" });
@@ -207,21 +234,27 @@ async function boot(): Promise<void> {
   const outlineBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Outline (⌘⇧O)", "aria-label": "Outline" });
   outlineBtn.innerHTML = I.outline;
   outlineBtn.addEventListener("click", () => settings.update({ showOutline: !settings.value.showOutline }));
-  const mapBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Minimap (⌘⇧M)", "aria-label": "Minimap" });
+  const mapBtn = h("button", { class: "cn-icon-btn cn-map-btn", type: "button", title: "Minimap (⌘⇧M)", "aria-label": "Minimap" });
   mapBtn.innerHTML = I.map;
   mapBtn.addEventListener("click", () => settings.update({ showMinimap: !settings.value.showMinimap }));
   const buildBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Build a graph (/)", "aria-label": "Build a graph" });
   buildBtn.innerHTML = I.sparkle;
   buildBtn.addEventListener("click", () => promptBar.summon());
-  const timelineBtn = h("button", { class: "cn-icon-btn", type: "button", title: "Timeline (⇧Y)", "aria-label": "Timeline" });
-  timelineBtn.innerHTML = I.timeline;
-  timelineBtn.addEventListener("click", () => board.timeline.toggle());
-  board.root.addEventListener("cn-timeline", () => timelineBtn.classList.toggle("is-active", board.timeline.isOpen));
-  const topRight = h("div", { class: "cn-topright cn-ui" }, buildBtn, timelineBtn, outlineBtn, mapBtn);
+  // However the view changes (the switch, ⇧Y, going from the timeline to a
+  // node in the graph, the lineage view), the controls and the project
+  // follow.
+  board.root.addEventListener("cn-timeline", () => {
+    const v: ProjectView = board.timeline.isOpen ? "timeline" : "graph";
+    if (projects.current) projects.setView(v);
+    topViews.set(v);
+    promptBar.setView(v);
+    document.body.classList.toggle("view-timeline", v === "timeline");
+  });
+  const topRight = h("div", { class: "cn-topright cn-ui" }, buildBtn, outlineBtn, mapBtn);
   document.body.append(topRight);
 
   const hint = h("div", { class: "cn-empty-hint" },
-    h("p", { class: "cn-empty-title" }, "Name a subject above and build its lineage."),
+    h("p", { class: "cn-empty-title" }, "Name a subject above and build its graph."),
     h("p", null, "Double-click to add a note · N for a node · P to draw"),
   );
   board.overlay.append(hint);
@@ -282,6 +315,8 @@ async function boot(): Promise<void> {
       openedId = cur.id;
       board.editor.cancel();
       refs.cancelAll();
+      // Each project opens in the view it was left in.
+      showView(cur.view ?? "graph");
       // A project saved without a camera (new or imported) opens fitted.
       if (!cur.camera) requestAnimationFrame(() => board.fitAll());
     }

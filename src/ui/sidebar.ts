@@ -107,7 +107,7 @@ export class Sidebar {
       sub,
       h("div", { class: "cn-project-text" },
         h("div", { class: "cn-project-title" }, m.title || "Untitled"),
-        h("div", { class: "cn-project-meta" }, `${m.nodeCount} node${m.nodeCount === 1 ? "" : "s"} · ${date}`),
+        h("div", { class: "cn-project-meta" }, `${m.view === "timeline" ? "Timeline" : "Graph"} · ${m.nodeCount} node${m.nodeCount === 1 ? "" : "s"} · ${date}`),
       ),
       menu,
     );

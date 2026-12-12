@@ -4,6 +4,7 @@
 
 import type { BoardState } from "../canvas/state";
 import type { LineageNode } from "../canvas/types";
+import type { ProjectView } from "../project/model";
 
 export const SYSTEM = `You help a researcher map conceptual lineages: how ideas, people, works, theories, movements, events and institutions connect, and where a concept comes from. Your answers are drawn as a minimalist flowchart: each node has a short title, one very brief summary sentence, and a few "links" — short labels naming directions the researcher could follow next. Connections carry a one- or two-word label.
 
@@ -13,6 +14,7 @@ Guidelines:
 - Works: when a specific paper, book, chapter or film matters, make it its own node of kind "work" with its exact title, its authors' or editors' family names in "creators", and its year of first publication. Give a DOI only when you know it exactly; DOIs are verified and links to the work are found automatically, so never invent one.
 - Summaries: one sentence, at most about 22 words, saying what the node is and why it matters to this lineage. No filler like "This is…".
 - Years: the year of the work or event, a person's active period or birth–death years, or an empty string when unknown or not meaningful. Never guess a precise year.
+- Dates: every map can also be shown as a timeline, so give "start" (and "end" where it applies) as plain years for every node whose dates you know — birth and death, first publication, when a concept was put forward, when a movement or institution began and ended. Leave them empty only when you don't know them.
 - Connection labels: one or two lowercase words that read naturally as "<source> <label> <target>" — e.g. "draws on", "critiques", "extends", "coined by", "builds on", "responds to", "parallels", "applied in". Vary them; be specific.
 - Links: 2–4 short labels (2–5 words) for promising directions from that node that are not already in the graph, such as a related thinker, an earlier source, a debate, a later application.
 - Choose depth and breadth to fit the subject: a lineage can be a long single chain, a wide fan, or anything in between. Avoid trivial or redundant nodes.`;
@@ -27,13 +29,21 @@ function describe(n: LineageNode): string {
   return `${n.title || "(untitled)"}${meta ? ` (${meta})` : ""}`;
 }
 
-export function graphPrompt(subject: string, maxNodes: number, maxDepth: number, instruction?: string): string {
+/** What a timeline-centred build asks for on top of the usual graph. */
+function timelineEmphasis(): string {
+  return `The researcher will read this first as a timeline, so choose the nodes to trace the subject through time: its earliest sources, the people, works, events and institutions at each turning point, and where it stands now. Spread them across the whole period the subject spans rather than bunching them in one decade. Every node needs dates: give "start" (and "end" where it applies) for each. Prefer nodes that can be dated, and include an undatable one only when it is essential. The connections still matter as much as in any graph: they say how each node leads to the next, and the researcher can switch to the graph view at any time.`;
+}
+
+export function graphPrompt(subject: string, maxNodes: number, maxDepth: number, view: ProjectView, instruction?: string): string {
+  const first = view === "timeline"
+    ? `The first node is the subject itself, with the years it spans if it has them (when a field emerged, a movement's years, a person's life). From it, follow the threads that show how the subject developed over time: what it grew out of, the turning points along the way, and, where relevant, what it gave rise to.`
+    : `The first node is the subject itself. From it, expand outward across the most likely and most illuminating threads: what the subject owes itself to (sources, influences, the theories it appropriates or answers), and, where relevant, what it gave rise to.`;
   return `Build the lineage of: ${subject}
 
 Interpret the subject as written — a name, a phrase, or a description such as "memory scholar José van Dijck" each points somewhere slightly different; follow that emphasis.
 
-The first node is the subject itself. From it, expand outward across the most likely and most illuminating threads: what the subject owes itself to (sources, influences, the theories it appropriates or answers), and, where relevant, what it gave rise to. Go up to ${maxDepth} levels out from the subject and use at most ${maxNodes} nodes in total, in whatever configuration suits the subject — for example a few levels with several nodes each, or a long chain of single nodes. Fewer, well-chosen nodes are better than padding.
-
+${first} Go up to ${maxDepth} levels out from the subject and use at most ${maxNodes} nodes in total, in whatever configuration suits the subject — for example a few levels with several nodes each, or a long chain of single nodes. Fewer, well-chosen nodes are better than padding.
+${view === "timeline" ? `\n${timelineEmphasis()}\n` : ""}
 Every node other than the first must be reachable from the first by following connections from "from" to "to".${instruction ? `\n\nAdditional instructions from the researcher: ${instruction}` : ""}`;
 }
 
@@ -55,7 +65,7 @@ export function subgraphContext(st: BoardState, nodeId: string, subject: string)
   ].filter(Boolean).join("\n");
 }
 
-export function subgraphPrompt(node: LineageNode, focus: string, context: string, maxNodes: number, maxDepth: number): string {
+export function subgraphPrompt(node: LineageNode, focus: string, context: string, maxNodes: number, maxDepth: number, view: ProjectView): string {
   return `Build a new lineage graph from one node of an existing map, in the direction the researcher asks for.
 
 The node: ${describe(node)}
@@ -67,7 +77,7 @@ Read that direction carefully: it decides which way the graph runs. For example,
 
 The first node is the node itself, with the same title ("${node.title}"). From it, follow the researcher's direction outward. Go up to ${maxDepth} levels out and use at most ${maxNodes} nodes in total, in whatever configuration suits the direction. Fewer, well-chosen nodes are better than padding.
 
-Every node other than the first must be reachable from the first by following connections from "from" to "to". "from" is the node nearer the first node; each label must read naturally as "<from> <label> <to>" in that direction, e.g. "draws on" or "studied under" towards sources, "influenced" or "taken up by" towards successors. Give the first node a summary and links that fit this direction.`;
+Every node other than the first must be reachable from the first by following connections from "from" to "to". "from" is the node nearer the first node; each label must read naturally as "<from> <label> <to>" in that direction, e.g. "draws on" or "studied under" towards sources, "influenced" or "taken up by" towards successors. Give the first node a summary and links that fit this direction.${view === "timeline" ? `\n\n${timelineEmphasis()}` : ""}`;
 }
 
 /** Root-to-node chain (via first parents) for context. */

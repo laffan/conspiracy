@@ -998,7 +998,12 @@ body.outline-open .cn-timeline { right: calc(var(--outline-w, 280px) + 22px + va
 }
 .cn-tl-scroll:active { cursor: grabbing; }
 .cn-tl-canvas { position: relative; min-width: 100%; min-height: 100%; }
-.cn-tl-empty { padding: 40px; color: var(--muted); text-align: center; }
+.cn-tl-empty { padding: 40px; color: var(--muted); text-align: center; line-height: 1.5; }
+.cn-tl-empty p { margin: 0 0 4px; }
+/* The same words and weight as the graph's empty canvas. */
+.cn-tl-empty-title { font-size: 1.15em; color: var(--fg); opacity: 0.75; }
+.cn-tl-empty:has(.cn-tl-empty-title) { padding-top: 18vh; }
+.cn-tl-empty.is-building { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 18vh; }
 .cn-tl-grid { position: absolute; left: 0; top: 0; pointer-events: none; }
 .cn-tl-grid line { stroke: var(--hairline); stroke-width: 1; }
 .cn-tl-grid .cn-tl-now { stroke: var(--accent); stroke-dasharray: 3 4; opacity: 0.6; }

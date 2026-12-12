@@ -126,7 +126,11 @@ export function nodeSpan(n: LineageNode): Span | null {
   const d = n.dates;
   if (d && d.label === (n.year ?? "") && (d.start !== undefined || d.end !== undefined)) {
     if (d.start === undefined) return { start: d.end!, approx: true };
-    return { start: d.start, end: d.end !== undefined && d.end !== d.start ? d.end : undefined };
+    const end = d.end !== undefined && d.end !== d.start ? d.end : undefined;
+    // No end year: the label says whether it is still going ("1888–",
+    // "b. 1950", "since 1990") or simply a single date.
+    const open = end === undefined && !!parseYearLabel(n.year)?.open;
+    return open ? { start: d.start, open } : { start: d.start, end };
   }
   return parseYearLabel(n.year);
 }

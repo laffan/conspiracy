@@ -4,7 +4,7 @@
 .cn-ui { font-family: var(--ui-font); font-size: var(--ui-font-size); }
 
 .cn-panel-surface,
-.cn-topleft, .cn-topright, .cn-promptbar, .cn-toolbar .cn-tb-row {
+.cn-topleft, .cn-topright, .cn-topviews, .cn-promptbar, .cn-toolbar .cn-tb-row {
   border: 1px solid var(--ui-border);
   background: var(--ui-bg);
   box-shadow: var(--shadow-ui);
@@ -74,6 +74,45 @@
   border-radius: 11px;
 }
 
+/* ---------- views: Graph | Timeline ---------- */
+
+.cn-viewswitch { display: inline-flex; flex: none; gap: 2px; }
+.cn-viewswitch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.cn-viewswitch-btn svg { width: 16px; height: 16px; }
+.cn-viewswitch-btn:hover { color: var(--fg); background: var(--hover); }
+.cn-viewswitch-btn.is-active { background: var(--accent-soft); color: var(--fg); }
+.cn-viewswitch-btn.is-active svg { color: var(--accent); }
+.cn-viewswitch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* On its own, top centre, while the prompt bar is put away; inside the
+   prompt bar (same place) while it is out. */
+.cn-topviews {
+  position: fixed;
+  top: calc(10px + var(--safe-top));
+  left: 50%;
+  z-index: 30;
+  padding: 3px;
+  border-radius: 11px;
+  transform: translateX(-50%);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+body.promptbar-open .cn-topviews { opacity: 0; pointer-events: none; transform: translate(-50%, 8px); }
+.cn-prompt-views { padding-right: 4px; margin-right: 2px; border-right: 1px solid var(--hairline); }
+body.view-timeline .cn-map-btn { display: none; }
+
 /* ---------- sidebar ---------- */
 
 .cn-sidebar {
@@ -135,7 +174,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(620px, calc(100vw - 2 * 230px));
+  width: min(760px, calc(100vw - 2 * 230px));
   min-width: 320px;
   padding: 4px;
   border-radius: 12px;
@@ -163,6 +202,9 @@
 @media (max-width: 900px) {
   .cn-promptbar { top: calc(54px + var(--safe-top)); width: calc(100vw - 20px); min-width: 0; }
   .cn-build span { display: none; }
+  .cn-topviews { top: calc(54px + var(--safe-top)); }
+  .cn-prompt-views .cn-viewswitch-btn span { display: none; }
+  .cn-timeline { top: calc(102px + var(--safe-top)) !important; }
   .cn-outline { top: calc(104px + var(--safe-top)); }
 }
 
@@ -190,6 +232,11 @@
 .cn-tb-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--hairline); }
 .cn-tb-pen { display: none; }
 .cn-tb-pen.is-open { display: flex; }
+/* In the timeline view: no canvas tools; zoom and fit act on the timeline. */
+.cn-toolbar.is-timeline .cn-tb-tools,
+.cn-toolbar.is-timeline .cn-tb-tools-sep,
+.cn-toolbar.is-timeline .cn-zoom-label,
+.cn-toolbar.is-timeline .cn-tb-pen.is-open { display: none; }
 .cn-zoom-label {
   min-width: 52px;
   height: 32px;

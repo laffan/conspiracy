@@ -1,5 +1,7 @@
 // Bottom toolbar: tools, undo / redo, zoom. With the pen tool active a
-// second row offers draw / erase / lasso, ink colours and sizes. "Auto"
+// second row offers draw / erase / lasso, ink colours and sizes. In the
+// timeline view the canvas tools step aside, and zoom and fit work on the
+// timeline: the same controls in the same place for both views. "Auto"
 // ink follows the theme's foreground, so it flips with light / dark (the
 // Hush behaviour the ported ink engine implements).
 
@@ -40,7 +42,7 @@ export class Toolbar {
       ["area", I.area, "Area (A)"],
       ["pen", I.pen, "Pen (P)"],
     ];
-    const toolGroup = h("div", { class: "cn-tb-group" });
+    const toolGroup = h("div", { class: "cn-tb-group cn-tb-tools" });
     for (const [tool, svg, title] of tools) {
       const b = btn(svg, title, () => {
         if (tool === "pen" && st.tool !== "pen") st.setDrawingSubTool("draw");
@@ -53,16 +55,17 @@ export class Toolbar {
     this.redoBtn = btn(I.redo, `Redo (⇧${MOD}Z)`, () => st.redo());
     this.zoomLabel = h("button", { class: "cn-zoom-label", type: "button", title: "Reset zoom to 100%" }, "100%");
     this.zoomLabel.addEventListener("click", () => board.zoomBy(1 / st.camera.zoom));
+    const tl = board.timeline;
     const bar = h("div", { class: "cn-tb-row" },
       toolGroup,
-      h("span", { class: "cn-tb-sep" }),
+      h("span", { class: "cn-tb-sep cn-tb-tools-sep" }),
       h("div", { class: "cn-tb-group" }, this.undoBtn, this.redoBtn),
       h("span", { class: "cn-tb-sep" }),
       h("div", { class: "cn-tb-group" },
-        btn(I.zoomOut, "Zoom out (−)", () => board.zoomBy(0.8)),
+        btn(I.zoomOut, "Zoom out (−)", () => { if (tl.isOpen) tl.zoomBy(1 / 1.4); else board.zoomBy(0.8); }),
         this.zoomLabel,
-        btn(I.zoomIn, "Zoom in (+)", () => board.zoomBy(1.25)),
-        btn(I.fit, "Fit everything (1)", () => board.fitAll()),
+        btn(I.zoomIn, "Zoom in (+)", () => { if (tl.isOpen) tl.zoomBy(1.4); else board.zoomBy(1.25); }),
+        btn(I.fit, "Fit everything (1)", () => { if (tl.isOpen) tl.fit(); else board.fitAll(); }),
       ),
     );
 
@@ -109,6 +112,7 @@ export class Toolbar {
     this.el = h("div", { class: "cn-toolbar cn-ui" }, this.penRow, bar);
     this.el.addEventListener("pointerdown", (e) => e.stopPropagation());
     parent.append(this.el);
+    board.root.addEventListener("cn-timeline", () => this.el.classList.toggle("is-timeline", tl.isOpen));
     board.onRender((keys) => {
       if (["tool", "drawingSubTool", "history", "camera", "shapes"].some((k) => keys.has(k))) this.update();
     });

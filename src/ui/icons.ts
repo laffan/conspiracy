@@ -67,6 +67,8 @@ export const I = {
   subgraph: svg('<rect x="3.5" y="4" width="7" height="5" rx="1.2"/><path d="M7 9v6.5a1.5 1.5 0 001.5 1.5H13"/><rect x="13" y="13.5" width="7.5" height="7" rx="1.5"/><circle cx="15.6" cy="17" r="0.9" fill="currentColor"/><circle cx="18.2" cy="17" r="0.9" fill="currentColor"/>'),
   /** Time as a line of dates (timeline view). */
   timeline: svg('<path d="M3.5 18.5h17"/><path d="M6 18.5v-2M12 18.5v-2M18 18.5v-2"/><rect x="4.5" y="5" width="9" height="3.2" rx="1.6"/><rect x="9.5" y="10.5" width="10" height="3.2" rx="1.6"/>'),
+  /** Nodes and their connections (graph view). */
+  graph: svg('<rect x="3" y="9.5" width="6.5" height="5" rx="1.4"/><rect x="14.5" y="4" width="6.5" height="5" rx="1.4"/><rect x="14.5" y="15" width="6.5" height="5" rx="1.4"/><path d="M9.5 12h2.5V6.5h2.5M12 12v5.5h2.5"/>'),
   /** Graphs stacked (timeline layers). */
   layers: svg('<path d="M12 3.5l8.5 4.5L12 12.5 3.5 8z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16l8.5 4.5 8.5-4.5"/>'),
 };

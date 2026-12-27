@@ -463,7 +463,11 @@ Deployment requires Node.js 24+ and an iPad paired in Xcode on the same
 network. If several iPads are paired, select one with
 `npm run deploy:ipad -- --device "iPad name"`. Use `--dry-run` to check
 signing and connectivity before installing, or `--ipa PATH` to use an
-existing signed export.
+existing signed export. If Xcode loses the Wi-Fi connection during the
+initial device check, the script retries, then tries `ios-deploy` with
+`jq` on the same iPad. To retry the last export without rebuilding, run
+`pnpm deploy:ipad --ipa src-tauri/gen/apple/build/arm64/Conspiracy.ipa` (or
+`npm run deploy:ipad -- --ipa src-tauri/gen/apple/build/arm64/Conspiracy.ipa`).
 
 - **Signing:** set your team in Xcode, or set `bundle.iOS.developmentTeam` in
   `src-tauri/tauri.conf.json`.

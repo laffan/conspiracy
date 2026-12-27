@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 const help = `Usage: deploy-ipad.mjs [--device NAME_OR_UDID] [--ipa PATH] [--dry-run] [--sync-icons]
@@ -19,10 +20,11 @@ Build with npm and install on the only paired physical iPad on Wi-Fi.
   --sync-icons   Use matching src-tauri/icons/ios PNGs during the build
   -h, --help     Show this help`;
 
-function run(tool, args) {
+function run(tool, args, options = {}) {
   const result = spawnSync(tool, args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    ...options,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -133,7 +135,49 @@ function unpack(ipa, dir, udid) {
   return { app, bundleID, version };
 }
 
-function deploy(options, dir) {
+function deployWithIosDeploy(udid, { app, bundleID, version }, dryRun) {
+  function events(args, seconds) {
+    const output = run("ios-deploy", [
+      "--id", udid, "--timeout", String(seconds), "--json", ...args,
+    ], { timeout: (seconds + 5) * 1000 });
+    // ios-deploy emits a stream of adjacent, pretty-printed JSON objects.
+    return JSON.parse(run("jq", ["--slurp", "--compact-output", "."], { input: output }));
+  }
+
+  function installedVersion() {
+    const list = events(["--list_bundle_id", "--key", "CFBundleVersion"], 20)
+      .find(event => event.Event === "ListBundleId");
+    if (!list?.Apps) throw new Error("ios-deploy could not read the iPad's installed apps.");
+    return list.Apps[bundleID]?.CFBundleVersion;
+  }
+
+  installedVersion();
+  if (dryRun) return;
+  console.log(`Installing ${bundleID} (build ${version}) with ios-deploy …`);
+  const complete = events(["--bundle", app], 120)
+    .some(event => event.Event === "BundleInstall" && event.Status === "Complete");
+  if (!complete || installedVersion() !== version) {
+    throw new Error("ios-deploy could not verify the expected build on the iPad.");
+  }
+}
+
+const connectionReset = /CoreDeviceError error 4000\b|Connection reset by peer/i;
+
+async function probeConnection(installedApp, name) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      installedApp();
+      return;
+    } catch (error) {
+      if (!connectionReset.test(error.message)) throw error;
+      if (attempt === 2) return error;
+      console.warn(`Xcode lost its Wi-Fi connection to ${name}. Reconnecting in two seconds …`);
+      await delay(2000);
+    }
+  }
+}
+
+async function deploy(options, dir) {
   // Use a JSON file so Xcode's progress text cannot corrupt the result.
   function devicectl(args, timeout = 20) {
     const output = join(dir, "result.json");
@@ -148,26 +192,34 @@ function deploy(options, dir) {
     options.device ?? process.env.IPAD_DEVICE,
   );
   console.log(`Target: ${name} (${udid}) over Wi-Fi`);
-  const { app, bundleID, version } = unpack(ipa, join(dir, "unpacked"), udid);
+  const bundle = unpack(ipa, join(dir, "unpacked"), udid);
+  const { app, bundleID, version } = bundle;
   const installedApp = () => devicectl([
     "device", "info", "apps", "--device", udid, "--bundle-id", bundleID,
   ]).apps.find(entry => entry.bundleIdentifier === bundleID);
 
-  // Query the device to open the wireless tunnel before attempting an install.
-  installedApp();
-  if (options["dry-run"]) {
-    console.log(`Ready to install ${bundleID} (build ${version}) on ${name}. Dry run only.`);
-    return;
+  const dryRun = options["dry-run"];
+  const reset = await probeConnection(installedApp, name);
+  if (reset) {
+    console.warn("The Wi-Fi connection failed again. Trying ios-deploy …");
+    try {
+      deployWithIosDeploy(udid, bundle, dryRun);
+    } catch (error) {
+      throw new Error(`${reset.message}\n\nios-deploy fallback failed: ${error.message}\nUnlock the iPad and check its wireless connection in Xcode's Devices and Simulators window. Retry with --ipa "${ipa}".`);
+    }
+  } else if (!dryRun) {
+    console.log(`Installing ${bundleID} (build ${version}) …`);
+    const result = devicectl(["device", "install", "app", "--device", udid, app], 120);
+    const receipt = result.installedApplications?.find(entry => entry.bundleID === bundleID);
+    const installed = installedApp();
+    if (!receipt || !installed || installed.bundleVersion !== version ||
+        (receipt.installationURL && installed.url !== receipt.installationURL)) {
+      throw new Error("Xcode completed the install but the iPad did not confirm the expected app bundle.");
+    }
   }
-  console.log(`Installing ${bundleID} (build ${version}) …`);
-  const result = devicectl(["device", "install", "app", "--device", udid, app], 120);
-  const receipt = result.installedApplications?.find(entry => entry.bundleID === bundleID);
-  const installed = installedApp();
-  if (!receipt || !installed || installed.bundleVersion !== version ||
-      (receipt.installationURL && installed.url !== receipt.installationURL)) {
-    throw new Error("Xcode completed the install but the iPad did not confirm the expected app bundle.");
-  }
-  console.log(`Verified ${bundleID} (build ${version}) on ${name}.`);
+  console.log(dryRun
+    ? `Ready to install ${bundleID} (build ${version}) on ${name}. Dry run only.`
+    : `Verified ${bundleID} (build ${version}) on ${name}.`);
 }
 
 try {
@@ -191,7 +243,7 @@ try {
     }
     const dir = mkdtempSync(join(tmpdir(), "deploy-ipad-"));
     try {
-      deploy(values, dir);
+      await deploy(values, dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

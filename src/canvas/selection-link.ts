@@ -7,7 +7,6 @@
 // takes focus), so an edit in progress carries on.
 
 import type { Board } from "./board";
-import type { LineageNode } from "./types";
 import { generateId } from "./utils";
 import { I } from "../ui/icons";
 
@@ -93,7 +92,7 @@ export function installSelectionLink(board: Board): () => void {
       board.hooks.toast(`“${label}” is already a link on this node.`);
     } else {
       const id = generateId("l");
-      st.patchShape<LineageNode>(p.nodeId, (n) => ({ ...n, links: [...n.links, { id, label }] }));
+      st.editNode(p.nodeId, (n) => ({ ...n, links: [...n.links, { id, label }] }));
       st.recordHistory();
       // Show where it went, once the board has drawn the new row.
       requestAnimationFrame(() => requestAnimationFrame(() => {

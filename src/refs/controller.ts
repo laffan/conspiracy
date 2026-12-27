@@ -92,7 +92,7 @@ export class RefController {
   /** Remove a node's photo; it is not looked up again on its own. */
   removePortrait(id: string): void {
     this.portraits.get(id)?.abort();
-    this.board.state.patchShape<LineageNode>(id, (x) => ({ ...x, portrait: undefined, portraitLookup: "none" }));
+    this.board.state.editNode(id, { portrait: undefined, portraitLookup: "none" });
     this.board.state.recordHistory();
   }
 
@@ -161,7 +161,7 @@ export class RefController {
   /** A reference typed or pasted by hand. */
   setRef(id: string, ref: NodeRef): void {
     this.running.get(id)?.abort();
-    this.board.state.patchShape<LineageNode>(id, (x) => ({ ...x, ref, refLookup: undefined }));
+    this.board.state.editNode(id, { ref, refLookup: undefined });
     this.board.state.recordHistory();
   }
 }

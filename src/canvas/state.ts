@@ -185,6 +185,26 @@ export class BoardState extends EventTarget {
     if (changed) this.notify("shapes");
   }
 
+  /** A person's change to what a node says (its text, kind, year, links,
+   *  source or picture). An AI-written node stops being a blueprint with
+   *  the first one. Anything the app or the AI does itself, and moving or
+   *  resizing, goes through `patchShape`. */
+  editNode(id: string, patch: Partial<LineageNode> | ((n: LineageNode) => LineageNode)): void {
+    this.patchShape<LineageNode>(id, (n) => {
+      const next = typeof patch === "function" ? patch(n) : { ...n, ...patch };
+      return next === n || n.origin !== "ai" || n.edited ? next : { ...next, edited: true };
+    });
+  }
+
+  /** Put a different kind of shape in the place of one, under the same id:
+   *  its connections stay (those leaving a new node get their link rows). */
+  replaceShape(next: Shape): void {
+    this.shapes = this.shapes.map((s) => (s.id === next.id ? next : s));
+    this.edges = this.linkEdges(this.edges);
+    this.notify("shapes");
+    this.notify("edges");
+  }
+
   patchShapes(fn: (s: Shape) => Shape): void {
     let changed = false;
     this.shapes = this.shapes.map((s) => {

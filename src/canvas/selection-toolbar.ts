@@ -1,7 +1,7 @@
 // A small floating toolbar above the current selection: align and
 // distribute (as in Hush's selection toolbar; for what can be put
 // anywhere — notes, images, areas, and maps by their roots), wrap in an
-// area, the AI actions for a single node, and delete. For a selected
+// area, turn a note into a card, the AI actions for a single node, and delete. For a selected
 // edge: edit or suggest its label, reverse it, delete it.
 
 import type { Board } from "./board";
@@ -12,7 +12,14 @@ import { isPrimaryMod } from "../platform/env";
 import { bezier } from "./edge-geometry";
 import { needsFill } from "./node-view";
 
-interface Btn { icon: string; title: string; run: (e: MouseEvent) => void; cls?: string }
+interface Btn {
+  icon: string;
+  title: string;
+  run: (e: MouseEvent) => void;
+  cls?: string;
+  /** Pressing it leaves a field being edited as it is; `run` sees to it. */
+  keepsEdit?: boolean;
+}
 
 export class SelectionToolbar {
   readonly el: HTMLDivElement;
@@ -71,6 +78,10 @@ export class SelectionToolbar {
         { icon: I.subgraph, title: "Create subgraph: a new graph built from this node, linked to this one", run: () => b.hooks.createSubgraph(id) },
       );
     }
+    if (sel.length === 1 && sel[0].type === "note") {
+      const id = sel[0].id;
+      out.push({ icon: I.node, title: "Convert to card: this text becomes its summary", run: () => b.noteToCard(id), keepsEdit: true });
+    }
     const free = b.freeSelection().length;
     if (free >= 2) {
       out.push(
@@ -113,7 +124,7 @@ export class SelectionToolbar {
     this.el.classList.toggle("is-hidden", hidden);
     if (hidden || !b) return;
     const one = st.selectedIds.size === 1 ? st.getNode([...st.selectedIds][0]) : undefined;
-    const sig = `${st.selectedEdgeId}|${[...st.selectedIds].join(",")}|${st.edges.length}|${one ? needsFill(one) : ""}`;
+    const sig = `${st.selectedEdgeId}|${st.selectedShapes().map((s) => `${s.id}:${s.type}`).join(",")}|${st.edges.length}|${one ? needsFill(one) : ""}`;
     if (sig !== this.signature) {
       this.signature = sig;
       this.el.replaceChildren(...this.buttons().map((btn) => {
@@ -122,6 +133,7 @@ export class SelectionToolbar {
         el.className = `cn-icon-btn ${btn.cls ?? ""}`;
         el.title = btn.title;
         el.innerHTML = btn.icon;
+        if (btn.keepsEdit) el.addEventListener("mousedown", (e) => e.preventDefault());
         el.addEventListener("click", (e) => { e.stopPropagation(); btn.run(e); });
         return el;
       }));

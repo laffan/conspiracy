@@ -6,7 +6,9 @@ from, and what it feeds into. You give it a subject ("José van Dijck",
 a first graph of titled nodes with one- or two-sentence summaries, joined by
 edges labelled with a word or two, and dated where the years are known. You
 read it as a graph or as a timeline, the same nodes either way. From there
-you grow it by hand or by asking for more.
+you grow it by hand or by asking for more. You can also start by hand, on an
+empty canvas, and ask the AI only where you want it. What the AI wrote stays
+blueprint-blue until you edit it.
 
 It runs as a Tauri 2 app on macOS and iPad, and as a reduced web version for
 GitHub Pages. The canvas layer (ink engine, selection, drag areas, minimap,
@@ -24,6 +26,10 @@ outline, flowchart navigation) is ported from the Notebook in
     last.
   - The bottom toolbar works on whichever view is showing. In the timeline,
     the canvas tools step aside and zoom and fit act on the timeline.
+- **Start by hand.** Double-click an empty canvas and type. The prompt entry
+  at the top goes away as soon as there is something on the board; press / or
+  the ✦ button at the top right to bring it back. If the board is emptied
+  again, it returns by itself.
 - **Build.** Type a subject in the bar at the top and press the button (or
   ↩). The Graph | Timeline switch at the bar's left chooses what the build
   is centred on, and the button says which ("Build graph", "Build
@@ -39,9 +45,27 @@ outline, flowchart navigation) is ported from the Notebook in
     it was built for.
   - ⌘-click the button, or press ⌘↩, to add instructions first ("focus on
     media theory", "stay before 1950", …).
-  - Once the board has a graph the bar is put away and the switch stands
-    on its own in its place. Press / or the ✦ button at the top right to
-    bring the bar back for another build.
+  - Once there is something on the board the bar is put away and the switch
+    stands on its own in its place. Press / or the ✦ button at the top right
+    to bring the bar back for another build. After a build that failed, the
+    bar stays so you can try again.
+- **Blueprints: who wrote what.** Every node keeps a record of whether the AI
+  or a person made it. A node the AI wrote is drawn as a blueprint, pale lines
+  on blue like an X-ray, until someone edits it. From then on it has its
+  ordinary colours, and the record still says the AI wrote it first.
+  - An edit is a change to what the node says: its title, summary, year,
+    kind, links (adding, renaming or removing one, **+ Link** included),
+    source or picture. Undoing the edit turns the node blue again.
+  - These are not edits: selecting, moving, reordering or resizing it,
+    connecting it, asking it questions, following its links, and anything the
+    app looks up for it.
+  - A node you made stays yours when you press **Fill**. The starting node of
+    a build or a subgraph is the AI's, since the AI writes its summary.
+  - The blue shows on the canvas and in the lineage view. The kind is marked
+    by a dot in its colour. Pictures are tinted too; hover to see one as
+    it is.
+  - Nodes saved before origins were recorded have none, and look as they
+    always did.
 - **Links.** Each node lists a few "potential links": directions the lineage
   could go next.
   - Clicking a link generates three new connected nodes from it.
@@ -59,7 +83,8 @@ outline, flowchart navigation) is ported from the Notebook in
     ("draws on", "critiques"), the same labels as on the edges.
 - **Kinds.** A node with a kind (person, work, concept…) has a header band
   in that kind's colour, holding the kind and the year. Click the kind to
-  change it. The outline's dots use the same colours.
+  change it. Select a node without one and click "kind" at its top to choose.
+  The outline's dots use the same colours.
 - **Edges.** Drag from any dot to connect two nodes. Drop on an empty spot to
   create a new node there. A node can have any number of incoming and
   outgoing connections, and every connection has a dot where it leaves and
@@ -149,8 +174,10 @@ outline, flowchart navigation) is ported from the Notebook in
 - **Tooltips.** Every button shows what it does on hover, with a mouse,
   trackpad or hovering Pencil.
 - **Manual nodes.** With the Node tool (N), click to place a node and type a
-  title. Then fill in the rest yourself, or press **Fill** (⌘↩ in the title)
-  to have the AI complete only the empty fields. The Fill buttons (on the
+  title. Then fill in the rest yourself: click the kind, year or summary, or
+  go through them with Tab, in any order. A node left with nothing in it is
+  discarded. Or press **Fill** (⌘↩ in the title) to have the AI complete only
+  the empty fields. The Fill buttons (on the
   node and in the selection toolbar) show only while the node is missing
   its summary or any labelled link.
 - **Subgraphs.** The subgraph button in a node's selection toolbar makes a
@@ -223,6 +250,9 @@ outline, flowchart navigation) is ported from the Notebook in
     thumbnail. Pasted anywhere else, it becomes an image on the canvas.
 - **Notes, areas, ink.**
   - Double-click the canvas for a text note.
+  - **Convert to card** in a note's toolbar makes it a full node in the same
+    place, with a kind, title and summary. The note's text becomes the
+    summary and the title is next to be typed. Its connections are kept.
   - The Area tool (A), or ⌘G on a selection, draws a drag area that carries
     its contents when moved.
   - The pen (P) draws ink. Ink drawn in the automatic colour flips between

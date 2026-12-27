@@ -150,6 +150,11 @@ export class NodeLayer {
       if (!isBox(s)) continue;
       seen.add(s.id);
       let rec = this.els.get(s.id);
+      // A note turned into a card (or back, by undo) keeps its id.
+      if (rec && rec.shape.type !== s.type) {
+        this.drop(s.id);
+        rec = undefined;
+      }
       if (!rec) {
         const el = createShapeElement(s);
         rec = { el, shape: s };
@@ -178,18 +183,22 @@ export class NodeLayer {
       if (this.root.children[order] !== rec.el) this.root.insertBefore(rec.el, this.root.children[order] ?? null);
       order++;
     }
-    for (const [id, rec] of this.els) {
-      if (seen.has(id)) continue;
-      if (this.editing?.id === id) this.editing = null;
-      this.observer.unobserve(rec.el);
-      rec.el.remove();
-      this.els.delete(id);
-      forgetMeasuredSize(id);
-      anchors.delete(id);
-      resting.delete(id);
-      this.copies.delete(id);
-    }
+    for (const id of [...this.els.keys()]) if (!seen.has(id)) this.drop(id);
     if (force || this.toMeasure.size) this.queueMeasure();
+  }
+
+  /** Forget a shape's element and everything measured from it. */
+  private drop(id: string): void {
+    const rec = this.els.get(id);
+    if (!rec) return;
+    if (this.editing?.id === id) this.editing = null;
+    this.observer.unobserve(rec.el);
+    rec.el.remove();
+    this.els.delete(id);
+    forgetMeasuredSize(id);
+    anchors.delete(id);
+    resting.delete(id);
+    this.copies.delete(id);
   }
 
   private queueMeasure(): void {

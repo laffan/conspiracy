@@ -7,7 +7,7 @@
 
 import type { AreaShape, BoxShape, ImageShape, LineageNode, NoteShape } from "./types";
 import type { SubgraphLink } from "./state";
-import { DEFAULT_NODE_WIDTH } from "./types";
+import { DEFAULT_NODE_WIDTH, isBlueprint } from "./types";
 import { I } from "../ui/icons";
 import { KIND_COLORS, KIND_LABELS } from "./kinds";
 import { doiUrl, hostOf, scholarUrl } from "../refs/references";
@@ -121,6 +121,7 @@ export function updateShapeElement(el: HTMLElement, s: BoxShape, f: ViewFlags): 
 function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   el.style.width = `${s.width || DEFAULT_NODE_WIDTH}px`;
   el.classList.toggle("is-root", !!s.root);
+  el.classList.toggle("is-blueprint", isBlueprint(s));
   el.classList.toggle("is-busy", !!f.busy);
   el.classList.toggle("has-image", !!s.image);
   el.dataset.kind = s.kind || "";
@@ -146,13 +147,14 @@ function updateNode(el: HTMLElement, s: LineageNode, f: ViewFlags): void {
   if (f.editing !== "year") {
     const kind = s.kind && s.kind !== "other" ? KIND_LABELS[s.kind] : "";
     meta.replaceChildren();
-    if (kind) {
-      const k = document.createElement("span");
-      k.className = "cn-kind";
-      k.dataset.metaKind = "1";
-      k.textContent = kind;
-      meta.append(k);
-    }
+    // Without a kind, a selected node shows where to choose one.
+    const k = document.createElement("span");
+    k.className = "cn-kind";
+    k.classList.toggle("is-unset", !kind);
+    k.dataset.metaKind = "1";
+    k.textContent = kind || "kind";
+    k.title = "Choose the kind";
+    meta.append(k);
     const y = document.createElement("span");
     y.className = "cn-year cn-field";
     y.dataset.field = "year";

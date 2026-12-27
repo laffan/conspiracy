@@ -36,6 +36,11 @@ export class FieldEditor {
     return !!this.active && (id == null || this.active.id === id);
   }
 
+  /** What the field being edited says so far. */
+  text(): string {
+    return this.active ? textOf(this.active.el) : "";
+  }
+
   start(id: string, field: string, opts: StartOptions = {}): boolean {
     this.commit();
     const b = this.board;
@@ -143,7 +148,7 @@ export class FieldEditor {
       e.preventDefault();
       const next = this.neighbour(a.id, a.field, e.shiftKey ? -1 : 1);
       const id = a.id;
-      this.commit();
+      this.commit({ keepEmpty: !!next });
       if (next) this.start(id, next, { selectAll: true });
     }
   }
@@ -166,7 +171,7 @@ export class FieldEditor {
         const id = a.id, after = a.field.slice(5);
         this.commit();
         let prev = after;
-        this.board.state.patchShape<LineageNode>(id, (n) => {
+        this.board.state.editNode(id, (n) => {
           const links = n.links.slice();
           for (const label of lines.slice(1)) {
             const at = links.findIndex((l) => l.id === prev);
@@ -206,8 +211,10 @@ export class FieldEditor {
     this.start(id, `link:${linkId}`);
   }
 
-  /** Write the field back and leave edit mode. */
-  commit(): void {
+  /** Write the field back and leave edit mode. A node left with nothing in
+   *  it is discarded, like an empty note, unless `keepEmpty`: the person is
+   *  going on to another part of the same node. */
+  commit(opts: { keepEmpty?: boolean } = {}): void {
     const a = this.active;
     if (!a) return;
     this.active = null;
@@ -237,7 +244,11 @@ export class FieldEditor {
     shapeEl?.classList.remove("is-editing", `is-editing-${a.field.split(":")[0]}`);
     const s = st.get(a.id);
     if (!s) return;
-    if (s.type === "node") this.commitNode(s, a.field, raw);
+    if (s.type === "node") {
+      this.commitNode(s, a.field, raw);
+      const now = st.getNode(s.id);
+      if (now && !opts.keepEmpty && isBlank(now)) st.removeShapes([s.id]);
+    }
     else if (s.type === "note") {
       const text = raw.replace(/\s+$/, "");
       if (!text.trim()) st.removeShapes([s.id]);
@@ -256,18 +267,14 @@ export class FieldEditor {
     const st = this.board.state;
     if (field === "title") {
       const title = oneLine(raw);
-      // A node left completely empty is discarded, like an empty note.
-      if (!title && !n.summary && n.links.every((l) => !l.label) && !n.image) {
-        st.removeShapes([n.id]);
-        return;
-      }
-      if (title !== n.title) st.patchShape<LineageNode>(n.id, { title });
+      if (title !== n.title) st.editNode(n.id, { title });
+      if (title && !n.title) this.board.hooks.titled(n.id);
     } else if (field === "summary") {
       const summary = raw.trim();
-      if (summary !== n.summary) st.patchShape<LineageNode>(n.id, { summary });
+      if (summary !== n.summary) st.editNode(n.id, { summary });
     } else if (field === "year") {
       const year = oneLine(raw).slice(0, 32);
-      if (year !== (n.year ?? "")) st.patchShape<LineageNode>(n.id, { year: year || undefined });
+      if (year !== (n.year ?? "")) st.editNode(n.id, { year: year || undefined });
     } else if (field.startsWith("link:")) {
       const linkId = field.slice(5);
       const label = oneLine(raw);
@@ -276,14 +283,15 @@ export class FieldEditor {
         // An unlabelled row that carries connections reads as their targets;
         // clearing its label keeps it. An empty row with nothing goes.
         if (!st.edges.some((e) => e.fromLink === linkId)) {
-          st.patchShape<LineageNode>(n.id, (x) => ({ ...x, links: x.links.filter((l) => l.id !== linkId) }));
+          const without = (x: LineageNode) => ({ ...x, links: x.links.filter((l) => l.id !== linkId) });
+          // A row added and left empty was never a change to the node.
+          if (link?.label) st.editNode(n.id, without);
+          else st.patchShape<LineageNode>(n.id, without);
         } else if (link?.label) {
-          st.patchShape<LineageNode>(n.id, (x) => ({ ...x, links: x.links.map((l) => (l.id === linkId ? { ...l, label: "" } : l)) }));
+          st.editNode(n.id, (x) => ({ ...x, links: x.links.map((l) => (l.id === linkId ? { ...l, label: "" } : l)) }));
         }
-      } else {
-        st.patchShape<LineageNode>(n.id, (x) => ({
-          ...x, links: x.links.map((l) => (l.id === linkId && l.label !== label ? { ...l, label } : l)),
-        }));
+      } else if (link && link.label !== label) {
+        st.editNode(n.id, (x) => ({ ...x, links: x.links.map((l) => (l.id === linkId ? { ...l, label } : l)) }));
       }
     }
   }
@@ -305,6 +313,11 @@ export class FieldEditor {
     this.board.edges.render();
     this.board.arranger.schedule();
   }
+}
+
+/** A node with nothing in it. */
+function isBlank(n: LineageNode): boolean {
+  return !n.title && !n.summary && !n.kind && !n.year && !n.image && n.links.every((l) => !l.label);
 }
 
 function textOf(el: HTMLElement): string {

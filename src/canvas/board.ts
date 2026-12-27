@@ -42,6 +42,8 @@ export interface BoardHooks {
   expandNode(nodeId: string, instruct: boolean, at: Point): void;
   fillNode(nodeId: string): void;
   chooseKind(nodeId: string, at: Point): void;
+  /** An untitled node was given a title by hand. */
+  titled(nodeId: string): void;
   /** A connection was drawn by hand (the AI may label it). */
   connected(edgeId: string): void;
   /** Ask the AI for a (new) label for a connection. */
@@ -390,7 +392,7 @@ export class Board {
     const node: LineageNode = {
       id: generateId("n"), type: "node",
       position: { x: at.x, y: at.y }, width: DEFAULT_NODE_WIDTH,
-      title: "", summary: "", links: [], ...patch,
+      title: "", summary: "", links: [], origin: "human", ...patch,
     };
     this.state.addShapes([node], { select: true });
     if (standalone) this.arranger.run({ pinned: [node.id] });
@@ -405,6 +407,30 @@ export class Board {
     this.state.recordHistory();
     if (edit) this.nodes.sync(), this.editor.start(note.id, "text");
     return note;
+  }
+
+  /** Turn a text note into a card (a lineage node) where it stands: its
+   *  text becomes the summary, and the title is next to be typed. */
+  noteToCard(id: string): void {
+    const st = this.state;
+    if (this.editor.isEditing(id)) {
+      // Committing an empty note would discard it; it becomes an empty card.
+      if (this.editor.text().trim()) this.editor.commit();
+      else this.editor.cancel();
+    }
+    const note = st.get(id);
+    if (note?.type !== "note") return;
+    const card: LineageNode = {
+      id, type: "node", position: note.position, width: DEFAULT_NODE_WIDTH,
+      title: "", summary: note.text.trim(), links: [], origin: "human",
+      parentId: note.parentId, groupId: note.groupId, createdAt: note.createdAt,
+    };
+    st.replaceShape(card);
+    st.setSelection([id]);
+    this.arranger.run({ pinned: [id] });
+    st.recordHistory();
+    this.nodes.sync();
+    this.editor.start(id, "title");
   }
 
   addArea(b: Bounds, title = ""): AreaShape {

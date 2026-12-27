@@ -33,7 +33,7 @@ export class PromptBar {
   private buildBtn: HTMLButtonElement;
   private stopBtn: HTMLButtonElement;
   private busy = false;
-  private graphExists = false;
+  private started = false;
   private summoned = false;
   private view: ProjectView = "graph";
   private visible: boolean | null = null;
@@ -127,10 +127,11 @@ export class PromptBar {
     this.updateHidden();
   }
 
-  /** Once the board holds a graph the bar steps aside; "/" (or the
-   *  build button in the corner) brings it back. */
-  setGraphExists(exists: boolean): void {
-    this.graphExists = exists;
+  /** Once there is something on the board (built, or put there by hand)
+   *  the bar steps aside; "/" (or the build button in the corner) brings
+   *  it back. */
+  setStarted(started: boolean): void {
+    this.started = started;
     this.updateHidden();
   }
 
@@ -142,7 +143,7 @@ export class PromptBar {
   }
 
   private updateHidden(): void {
-    const hidden = this.graphExists && !this.busy && !this.summoned;
+    const hidden = this.started && !this.busy && !this.summoned;
     this.el.classList.toggle("is-hidden", hidden);
     this.el.inert = hidden;
     if (this.visible !== !hidden) {

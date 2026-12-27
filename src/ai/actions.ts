@@ -132,6 +132,7 @@ export class AIController {
     const root: Partial<LineageNode> = {
       title: source.title, kind: source.kind, year: source.year, dates: source.dates, summary: source.summary,
       creators: source.creators, ref: source.ref, portrait: source.portrait, image: source.image,
+      origin: source.origin, edited: source.edited,
     };
     const view = this.host.view();
     await this.buildGraph(root, (ai) => subgraphPrompt(source, focus, context, ai.maxNodes, ai.maxDepth, ai.maxPerLevel, view), true,
@@ -192,6 +193,9 @@ export class AIController {
       creators: n.creators || first.creators || undefined,
       visual: n.visual ?? (first.visual || undefined),
       links: toLinks(first.links),
+      // What it says here is the AI's.
+      origin: "ai",
+      edited: undefined,
     }));
     const suggested = new Map<string, string>();
     if (first.doi && !st.getNode(root.id)!.ref) suggested.set(root.id, first.doi);
@@ -539,6 +543,7 @@ function toNode(d: NodeDraft, at: Point): LineageNode {
     creators: d.creators || undefined,
     visual: d.visual || undefined,
     links: toLinks(d.links),
+    origin: "ai",
   };
 }
 

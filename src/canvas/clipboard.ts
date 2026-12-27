@@ -10,7 +10,7 @@
 //     selected becomes its source; other text becomes a note.
 
 import type { Board } from "./board";
-import type { Edge, ImageShape, LineageNode, Point, Shape } from "./types";
+import type { Edge, ImageShape, Point, Shape } from "./types";
 import { generateId, getShapeBounds, moveShape, unionBounds } from "./utils";
 import { isTypingTarget } from "./keyboard";
 
@@ -122,7 +122,7 @@ export function installClipboard(board: Board): () => void {
     try {
       if (nodeId) {
         const { url } = await downscale(file, THUMB_MAX);
-        st.patchShape<LineageNode>(nodeId, { image: url });
+        st.editNode(nodeId, { image: url });
         st.recordHistory();
         return;
       }

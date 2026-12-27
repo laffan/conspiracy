@@ -131,7 +131,14 @@ export interface LineageNode extends ShapeBase {
   portraitLookup?: "none";
   /** Follow-up questions about the node and the AI's answers. */
   chat?: ChatMessage[];
+  /** Who wrote the node in the first place. Missing on nodes saved before
+   *  this was recorded. */
+  origin?: NodeOrigin;
+  /** A person has changed its content since the AI wrote it. */
+  edited?: boolean;
 }
+
+export type NodeOrigin = "ai" | "human";
 
 /** When a node happened, in years (negative for BCE): a person's birth and
  *  death, a work's first publication, when a concept or theory was put
@@ -199,6 +206,11 @@ export interface Edge {
 export const DEFAULT_NODE_WIDTH = 390;
 export const NOTE_MAX_AUTO_WIDTH = 320;
 export const FONT_FAMILY = 'var(--node-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif)';
+
+/** Written by the AI and not edited by anyone yet: drawn as a blueprint. */
+export function isBlueprint(n: LineageNode): boolean {
+  return n.origin === "ai" && !n.edited;
+}
 
 export function isBox(s: Shape): s is BoxShape {
   return s.type !== "draw";

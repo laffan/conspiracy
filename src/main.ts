@@ -66,6 +66,7 @@ async function boot(): Promise<void> {
     connected: (id) => { void ai.labelConnection(id, false); },
     suggestLabel: (id) => { void ai.labelConnection(id, true); },
     chooseKind: (id, at) => { void chooseKind(id, at); },
+    titled: (id) => findPicturesAndSources(id),
     editRef: (id, at) => { void refs.edit(id, at); },
     removePortrait: (id) => refs.removePortrait(id),
     askNode: (id, q) => { void ai.ask(id, q); },
@@ -89,10 +90,22 @@ async function boot(): Promise<void> {
     const v = await chooseFrom(at, "Kind", NODE_KINDS.map((k) => ({
       value: k, label: k === "other" ? "None" : KIND_LABELS[k], current: (node.kind ?? "other") === k,
     })));
-    if (!v || !state.getNode(id)) return;
-    state.patchShape<LineageNode>(id, { kind: v === "other" ? undefined : (v as LineageNode["kind"]) });
+    const now = state.getNode(id);
+    if (!now) return;
+    // A new card's kind can come before its title: the title is next.
+    const next = () => { if (!now.title.trim()) board.editor.start(id, "title"); };
+    if (!v) { next(); return; }
+    const kind = v === "other" ? undefined : (v as LineageNode["kind"]);
+    if (kind !== now.kind) state.editNode(id, { kind });
     state.recordHistory();
-    if (v === "work" || v === "person") refs.find([id]);
+    findPicturesAndSources(id);
+    next();
+  }
+
+  /** Once a person or a work has both its kind and its title. */
+  function findPicturesAndSources(id: string): void {
+    const n = state.getNode(id);
+    if (n?.title.trim() && (n.kind === "work" || n.kind === "person")) refs.find([id]);
   }
 
   const projects = new ProjectController(state);
@@ -254,17 +267,19 @@ async function boot(): Promise<void> {
   document.body.append(topRight);
 
   const hint = h("div", { class: "cn-empty-hint" },
-    h("p", { class: "cn-empty-title" }, "Name a subject above and build its graph."),
-    h("p", null, "Double-click to add a note · N for a node · P to draw"),
+    h("p", { class: "cn-empty-title" }, "Double-click to start writing, or name a subject above and build its graph."),
+    h("p", null, "N for a node · A for an area · P to draw"),
   );
   board.overlay.append(hint);
   board.onRender((keys) => {
     if (keys.has("shapes")) hint.classList.toggle("is-hidden", state.shapes.length > 0);
-    // "Build initial graph" steps aside once there is a graph on the board.
+    // The prompt entry steps aside once the board has been started, by a
+    // build or by hand. A subject on its own is a build under way, or one
+    // that failed: the entry stays to try it again.
     if (keys.has("shapes") || keys.has("edges")) {
-      const graph = state.edges.length > 0;
-      promptBar.setGraphExists(graph);
-      buildBtn.classList.toggle("is-hidden", !graph);
+      const started = state.shapes.some((s) => s.type !== "node" || !s.root) || state.edges.length > 0;
+      promptBar.setStarted(started);
+      buildBtn.classList.toggle("is-hidden", !started);
     }
   });
 

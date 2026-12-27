@@ -933,9 +933,15 @@ export class TimelineView {
       } else {
         const title = document.createElement("p");
         title.className = "cn-tl-empty-title";
-        title.textContent = "Name a subject above and build its timeline.";
         const sub = document.createElement("p");
-        sub.textContent = "The same nodes, connected, make its graph: switch views at any time.";
+        if (this.board.state.shapes.length) {
+          // Started by hand, with no nodes yet: the prompt entry is put away.
+          title.textContent = "No nodes yet. Add some in the graph view, or press / to build from a subject.";
+          sub.textContent = "Nodes with a year appear here.";
+        } else {
+          title.textContent = "Name a subject above and build its timeline.";
+          sub.textContent = "The same nodes, connected, make its graph: switch views at any time.";
+        }
         empty.append(title, sub);
       }
       this.canvas.replaceChildren(empty);

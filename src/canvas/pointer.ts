@@ -178,6 +178,12 @@ export function installPointer(board: Board): () => void {
       }
     }
     let target = classify(e.target);
+    // Going from one part of a card to another keeps the card, even while
+    // it has nothing in it yet.
+    const editing = board.editor.active;
+    if (editing?.kind === "shape" && target.t !== "editing" && e.target instanceof Node && board.nodes.element(editing.id)?.contains(e.target)) {
+      board.editor.commit({ keepEmpty: true });
+    }
     // Fingers and the Pencil still drag a summary's node (on iPad, tap the
     // summary to edit it and select from there); the chat always selects.
     if (target.t === "text" && target.field && e.pointerType !== "mouse") {
@@ -859,7 +865,7 @@ export function installPointer(board: Board): () => void {
         if (!linkId) return;
         // The row is where its connections leave from: they go with it.
         st.removeEdges(st.edges.filter((ed) => ed.fromLink === linkId).map((ed) => ed.id));
-        st.patchShape<LineageNode>(id, (n) => ({ ...n, links: n.links.filter((l) => l.id !== linkId) }));
+        st.editNode(id, (n) => ({ ...n, links: n.links.filter((l) => l.id !== linkId) }));
         st.recordHistory();
         return;
       }

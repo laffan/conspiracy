@@ -456,7 +456,14 @@ These steps need a Mac with Xcode and the Rust iOS targets
 npm run ios:init     # generates src-tauri/gen/apple (not committed)
 npm run ios:dev      # simulator or a connected device
 npm run build:ios
+npm run deploy:ipad  # build, install over Wi-Fi, and verify on the iPad
 ```
+
+Deployment requires Node.js 24+ and an iPad paired in Xcode on the same
+network. If several iPads are paired, select one with
+`npm run deploy:ipad -- --device "iPad name"`. Use `--dry-run` to check
+signing and connectivity before installing, or `--ipa PATH` to use an
+existing signed export.
 
 - **Signing:** set your team in Xcode, or set `bundle.iOS.developmentTeam` in
   `src-tauri/tauri.conf.json`.

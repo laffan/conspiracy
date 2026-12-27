@@ -16,7 +16,8 @@
     "build:macos": "tauri build",
     "ios:init": "tauri ios init",
     "ios:dev": "tauri ios dev",
-    "build:ios": "tauri ios build"
+    "build:ios": "tauri ios build",
+    "deploy:ipad": "node scripts/deploy-ipad.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

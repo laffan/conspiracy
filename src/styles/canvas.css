@@ -99,61 +99,53 @@
 .cn-node.is-outline-hover { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
 
 /* A blueprint: written by the AI and not edited by anyone yet (types.ts
-   isBlueprint). Pale lines on blueprint blue, lit from behind like an X-ray
-   on a light box, the same in every theme. The card's own colours are
-   redefined, so everything in it follows; what is drawn around it keeps
-   the theme's accent (--ring). Nothing here changes the card's size: the
-   layout must not move when an edit turns it into an ordinary one. */
+   isBlueprint). A line drawing, like an X-ray: no fill of its own, and
+   everything on it in one blue (--blueprint, by light or dark theme). It
+   is painted in the canvas's colour rather than left see-through: the dot
+   paper would run through the text and read as punctuation. The card's own
+   colours are redefined, so what is in it follows; what is drawn around it
+   keeps the theme's accent (--ring).
+   Nothing here changes the card's size: the layout must not move when an
+   edit turns it into an ordinary one. */
 .cn-node.is-blueprint {
-  --fg: #e2f0ff;
-  --bg: #0f3a75;
-  --node-bg: #164a91;
-  --accent: #9ad4ff;
-  --danger: #ffb4a8;
-  --line: #8fc4f7;
-  --muted: color-mix(in srgb, var(--fg) 72%, transparent);
-  --faint: color-mix(in srgb, var(--fg) 48%, transparent);
-  --hairline: color-mix(in srgb, var(--line) 42%, transparent);
-  --hover: color-mix(in srgb, var(--fg) 12%, transparent);
-  --press: color-mix(in srgb, var(--fg) 18%, transparent);
-  --accent-soft: color-mix(in srgb, var(--accent) 24%, transparent);
-  --glow: inset 0 0 0 1px rgba(200, 228, 255, 0.1), inset 0 0 30px rgba(5, 24, 58, 0.55);
-  --rule: rgba(190, 222, 255, 0.06);
-  border-color: color-mix(in srgb, var(--line) 75%, var(--node-bg));
-  background:
-    linear-gradient(var(--rule) 1px, transparent 1px) 0 0 / 12px 12px,
-    linear-gradient(90deg, var(--rule) 1px, transparent 1px) 0 0 / 12px 12px,
-    radial-gradient(ellipse 75% 85% at 42% 48%, rgba(120, 190, 255, 0.24), transparent),
-    var(--node-bg);
-  box-shadow: var(--glow), var(--shadow);
+  --fg: var(--blueprint);
+  --accent: var(--blueprint);
+  --muted: color-mix(in srgb, var(--fg) 80%, transparent);
+  --faint: color-mix(in srgb, var(--fg) 58%, transparent);
+  --hairline: color-mix(in srgb, var(--fg) 38%, transparent);
+  --hover: color-mix(in srgb, var(--fg) 10%, transparent);
+  --press: color-mix(in srgb, var(--fg) 16%, transparent);
+  --accent-soft: color-mix(in srgb, var(--fg) 16%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 70%, transparent);
+  background: var(--bg);
+  box-shadow: none;
 }
-.cn-node.is-blueprint.is-root { --glow: inset 0 0 0 1.5px var(--line), inset 0 0 30px rgba(5, 24, 58, 0.55); border-color: var(--line); }
-.cn-node.is-blueprint.is-selected { border-color: var(--fg); box-shadow: var(--glow), 0 0 0 3px var(--ring), var(--shadow); }
+.cn-node.is-blueprint .cn-summary, .cn-node.is-blueprint .cn-link-label:not(:hover) { color: color-mix(in srgb, var(--fg) 90%, transparent); }
+.cn-node.is-blueprint.is-root { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+.cn-node.is-blueprint.is-selected,
+.cn-lineage-card.is-blueprint.is-focus { border-color: var(--fg); box-shadow: 0 0 0 3px var(--ring); }
 .cn-node.is-blueprint.is-outline-hover,
-.cn-node.is-blueprint.is-drop-parent { box-shadow: var(--glow), 0 0 0 4px var(--ring-soft), var(--shadow); }
+.cn-node.is-blueprint.is-drop-parent { box-shadow: 0 0 0 4px var(--ring-soft); }
 .cn-node.is-blueprint.is-connect-target { outline-color: var(--ring); }
-.cn-node.is-blueprint.is-lifted { box-shadow: var(--glow), 0 14px 34px rgba(0, 0, 0, 0.2), var(--shadow); }
-.cn-lineage-card.is-blueprint.is-focus { box-shadow: var(--glow), 0 0 0 3px var(--ring), var(--shadow); }
-/* The header is drawn, not filled; a dot keeps the kind's colour. */
+.cn-node.is-blueprint.is-lifted { box-shadow: 0 14px 34px rgba(0, 0, 0, 0.2); }
 .cn-node.is-blueprint .cn-meta.is-band {
-  background: color-mix(in srgb, var(--line) 16%, transparent);
+  background: none;
   box-shadow: inset 0 -1px 0 var(--hairline);
   color: var(--fg);
 }
 .cn-node.is-blueprint .cn-meta.is-band .cn-kind:hover { color: var(--fg); }
-.cn-node.is-blueprint .cn-meta.is-band .cn-kind::before {
-  content: "";
-  background: color-mix(in srgb, var(--kind) 70%, #fff);
-}
+.cn-node.is-blueprint .cn-meta.is-band .cn-year { color: var(--muted); }
+.cn-node.is-blueprint.is-selected .cn-meta.is-band .cn-year:empty::before,
+.cn-node.is-blueprint .cn-meta.is-band .cn-year.is-editing:empty::before { color: var(--faint); }
+.cn-node.is-blueprint .cn-meta.is-band .cn-year.is-editing { caret-color: var(--fg); }
 .cn-node.is-blueprint .cn-ref-pdf { --pdf: var(--fg); }
-/* Pictures are printed in the same blue; hovering shows them as they are. */
-.cn-node.is-blueprint .cn-portrait-open { isolation: isolate; background: var(--node-bg); }
-.cn-node.is-blueprint .cn-portrait-open img {
-  filter: grayscale(1) contrast(1.15);
-  mix-blend-mode: screen;
-  opacity: 0.88;
-}
-.cn-node.is-blueprint .cn-portrait-open:hover img { filter: none; mix-blend-mode: normal; opacity: 1; }
+.cn-node.is-blueprint .cn-subgraph { --kind: var(--fg) !important; background: none; }
+/* Pictures are printed in the same blue (blue on light, or light on dark);
+   hovering shows them as they are. */
+.cn-node.is-blueprint .cn-portrait-open { isolation: isolate; background: var(--fg); }
+.cn-node.is-blueprint .cn-portrait-open img { filter: grayscale(1) contrast(1.1); mix-blend-mode: screen; }
+:root[data-variant="dark"] .cn-node.is-blueprint .cn-portrait-open img { mix-blend-mode: multiply; }
+.cn-node.is-blueprint .cn-portrait-open:hover img { filter: none; mix-blend-mode: normal !important; }
 
 /* Reordering a branch (pointer.ts): the branch follows the pointer, its
    parent is ringed, and a dashed outline marks where it will land. */

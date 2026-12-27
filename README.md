@@ -50,9 +50,9 @@ outline, flowchart navigation) is ported from the Notebook in
     to bring the bar back for another build. After a build that failed, the
     bar stays so you can try again.
 - **Blueprints: who wrote what.** Every node keeps a record of whether the AI
-  or a person made it. A node the AI wrote is drawn as a blueprint, pale lines
-  on blue like an X-ray, until someone edits it. From then on it has its
-  ordinary colours, and the record still says the AI wrote it first.
+  or a person made it. A node the AI wrote is drawn as a blueprint until
+  someone edits it: no background, and everything on it in blue lines, like
+  an X-ray. From then on it has its ordinary colours, and the record still says the AI wrote it first.
   - An edit is a change to what the node says: its title, summary, year,
     kind, links (adding, renaming or removing one, **+ Link** included),
     source or picture. Undoing the edit turns the node blue again.
@@ -61,9 +61,9 @@ outline, flowchart navigation) is ported from the Notebook in
     app looks up for it.
   - A node you made stays yours when you press **Fill**. The starting node of
     a build or a subgraph is the AI's, since the AI writes its summary.
-  - The blue shows on the canvas and in the lineage view. The kind is marked
-    by a dot in its colour. Pictures are tinted too; hover to see one as
-    it is.
+  - The blue shows on the canvas and in the lineage view. The kind is still
+    named at the top, without its colour. Pictures are printed in blue too;
+    hover to see one as it is.
   - Nodes saved before origins were recorded have none, and look as they
     always did.
 - **Links.** Each node lists a few "potential links": directions the lineage
